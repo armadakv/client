@@ -12,6 +12,7 @@ public final class ClientImpl implements Client {
     private final KV kvClient;
     private final Cluster clusterClient;
     private final Tables tables;
+    private final Watch watchClient;
     private final ManagedChannel channel;
 
     public ClientImpl(ManagedChannel channel, RetryConfig retryConfig) {
@@ -19,6 +20,7 @@ public final class ClientImpl implements Client {
         this.kvClient = new KVImpl(channel, retryConfig);
         this.clusterClient = new ClusterImpl(channel, retryConfig);
         this.tables = new TablesImpl(channel, retryConfig);
+        this.watchClient = new WatchImpl(channel, retryConfig);
     }
 
     @Override
@@ -34,6 +36,11 @@ public final class ClientImpl implements Client {
     @Override
     public Tables getTablesClient() {
         return tables;
+    }
+
+    @Override
+    public Watch getWatchClient() {
+        return watchClient;
     }
 
     @Override
