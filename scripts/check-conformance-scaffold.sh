@@ -25,6 +25,7 @@ required_symbols=(
   "KV.Put"
   "KV.DeleteRange"
   "KV.Txn"
+  "Watch.Watch"
   "Cluster.MemberList"
 )
 

@@ -83,6 +83,26 @@
       "expectedSucceeded": false,
       "expectedResponseCount": 1
     },
+    "watch": {
+      "table": "bb-watch",
+      "missingTable": "bb-watch-missing",
+      "prefix": "pref/",
+      "history": [
+        { "key": "pref/a", "value": "1" },
+        { "key": "pref/b", "value": "1" },
+        { "key": "other", "value": "1" },
+        { "key": "pref/a", "value": "2" },
+        { "key": "pref/b", "delete": true }
+      ],
+      "expectedHistory": [
+        { "type": "PUT", "key": "pref/a", "value": "1", "create": true },
+        { "type": "PUT", "key": "pref/b", "value": "1", "create": true },
+        { "type": "PUT", "key": "pref/a", "value": "2" },
+        { "type": "DELETE", "key": "pref/b" }
+      ],
+      "live": { "key": "pref/a", "value": "3" },
+      "expectedLive": { "type": "PUT", "key": "pref/a", "value": "3", "prevValue": "2" }
+    },
     "memberList": {
       "minMembers": 1
     }

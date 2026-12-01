@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,7 +33,87 @@ type coreConformanceFixture struct {
 		TxnFailureOps     txnScenario        `json:"txnFailureOps"`
 		GetUnavailable    errorScenario      `json:"getUnavailableError"`
 		MemberList        memberListScenario `json:"memberList"`
+
+		WatchOptions       watchScenario `json:"watchOptions"`
+		WatchFilters       watchScenario `json:"watchFilters"`
+		WatchFragments     watchScenario `json:"watchFragments"`
+		WatchProgress      watchScenario `json:"watchProgressResume"`
+		WatchResumeEvents  watchScenario `json:"watchResumeAfterEvents"`
+		WatchResumeNow     watchScenario `json:"watchResumeStartNow"`
+		WatchCompacted     watchScenario `json:"watchCompacted"`
+		WatchCreateCancels watchScenario `json:"watchCreateCanceled"`
 	} `json:"scenarios"`
+}
+
+// watchScenario scripts one fake stream per entry of Streams; a stream without
+// an error stays open until the client closes it.
+type watchScenario struct {
+	Table             string                  `json:"table"`
+	Key               string                  `json:"key"`
+	Options           watchOptions            `json:"options"`
+	Streams           []watchStreamFixture    `json:"streams"`
+	ExpectedRequests  []watchExpectedRequest  `json:"expectedRequests"`
+	ExpectedResponses []watchExpectedResponse `json:"expectedResponses"`
+	ExpectedError     *watchExpectedError     `json:"expectedError"`
+}
+
+type watchOptions struct {
+	RangeEnd       string `json:"rangeEnd"`
+	Prefix         bool   `json:"prefix"`
+	StartRevision  int64  `json:"startRevision"`
+	PrevKV         bool   `json:"prevKV"`
+	ProgressNotify bool   `json:"progressNotify"`
+	FilterPut      bool   `json:"filterPut"`
+	FilterDelete   bool   `json:"filterDelete"`
+}
+
+type watchStreamFixture struct {
+	Responses []watchResponseFixture `json:"responses"`
+	Error     string                 `json:"error"`
+}
+
+type watchResponseFixture struct {
+	Header          responseHeader `json:"header"`
+	Created         bool           `json:"created"`
+	Canceled        bool           `json:"canceled"`
+	CompactRevision int64          `json:"compactRevision"`
+	CancelReason    string         `json:"cancelReason"`
+	Fragment        bool           `json:"fragment"`
+	Events          []watchEvent   `json:"events"`
+}
+
+type watchEvent struct {
+	Type   string   `json:"type"`
+	Kv     watchKV  `json:"kv"`
+	PrevKv *watchKV `json:"prevKv"`
+}
+
+type watchKV struct {
+	Key            string `json:"key"`
+	Value          string `json:"value"`
+	CreateRevision int64  `json:"createRevision"`
+	ModRevision    int64  `json:"modRevision"`
+}
+
+type watchExpectedRequest struct {
+	RangeEnd       string   `json:"rangeEnd"`
+	StartRevision  int64    `json:"startRevision"`
+	PrevKV         bool     `json:"prevKV"`
+	ProgressNotify bool     `json:"progressNotify"`
+	Fragment       bool     `json:"fragment"`
+	Filters        []string `json:"filters"`
+}
+
+type watchExpectedResponse struct {
+	Revision       uint64       `json:"revision"`
+	ProgressNotify bool         `json:"progressNotify"`
+	Events         []watchEvent `json:"events"`
+}
+
+type watchExpectedError struct {
+	Type            string `json:"type"`
+	CompactRevision int64  `json:"compactRevision"`
+	Reason          string `json:"reason"`
 }
 
 type rangeScenario struct {
@@ -598,6 +679,21 @@ func TestCoreConformance(t *testing.T) {
 		}
 	})
 
+	for name, scenario := range map[string]watchScenario{
+		"watch options":             fixture.Scenarios.WatchOptions,
+		"watch filters":             fixture.Scenarios.WatchFilters,
+		"watch fragments":           fixture.Scenarios.WatchFragments,
+		"watch progress resume":     fixture.Scenarios.WatchProgress,
+		"watch resume after events": fixture.Scenarios.WatchResumeEvents,
+		"watch resume start now":    fixture.Scenarios.WatchResumeNow,
+		"watch compacted":           fixture.Scenarios.WatchCompacted,
+		"watch create canceled":     fixture.Scenarios.WatchCreateCancels,
+	} {
+		t.Run(name, func(t *testing.T) {
+			runWatchConformanceScenario(t, scenario)
+		})
+	}
+
 	t.Run("member list", func(t *testing.T) {
 		scenario := fixture.Scenarios.MemberList
 		client, stop := newFakeClusterClient(t, scenario)
@@ -614,6 +710,176 @@ func TestCoreConformance(t *testing.T) {
 		assertEqual(t, resp.Members[0].Name, scenario.Members[0].Name, "member name")
 		assertEqual(t, resp.Members[0].ClientURLs[0], scenario.Members[0].ClientURLs[0], "member client url")
 	})
+}
+
+func runWatchConformanceScenario(t *testing.T, scenario watchScenario) {
+	t.Helper()
+	if len(scenario.Streams) == 0 {
+		t.Fatal("watch scenario has no streams")
+	}
+	scripts := make([]watchScript, 0, len(scenario.Streams))
+	for _, st := range scenario.Streams {
+		var script watchScript
+		for _, r := range st.Responses {
+			script.responses = append(script.responses, &armadapb.WatchResponse{
+				Header:          &armadapb.ResponseHeader{Revision: r.Header.Revision},
+				WatchId:         1,
+				Created:         r.Created,
+				Canceled:        r.Canceled,
+				CompactRevision: r.CompactRevision,
+				CancelReason:    r.CancelReason,
+				Fragment:        r.Fragment,
+				Events:          watchEventsToProto(t, r.Events),
+			})
+		}
+		if st.Error != "" {
+			code, ok := grpcCodes[st.Error]
+			if !ok {
+				t.Fatalf("unknown stream error code %q", st.Error)
+			}
+			script.err = grpcstatus.Error(code, "conformance stream error")
+		}
+		scripts = append(scripts, script)
+	}
+	client, fake := newFakeWatchClient(t, scripts...)
+
+	o := scenario.Options
+	var opts []OpOption
+	if o.RangeEnd != "" {
+		opts = append(opts, WithRange(o.RangeEnd))
+	}
+	if o.Prefix {
+		opts = append(opts, WithPrefix())
+	}
+	if o.StartRevision != 0 {
+		opts = append(opts, WithRev(o.StartRevision))
+	}
+	if o.PrevKV {
+		opts = append(opts, WithPrevKV())
+	}
+	if o.ProgressNotify {
+		opts = append(opts, WithProgressNotify())
+	}
+	if o.FilterPut {
+		opts = append(opts, WithFilterPut())
+	}
+	if o.FilterDelete {
+		opts = append(opts, WithFilterDelete())
+	}
+
+	var got []*WatchResponse
+	var gotErr error
+	for resp, err := range client.Watch(context.Background(), scenario.Table, scenario.Key, opts...) {
+		if err != nil {
+			gotErr = err
+			break
+		}
+		got = append(got, resp)
+		if scenario.ExpectedError == nil && len(got) == len(scenario.ExpectedResponses) {
+			break
+		}
+	}
+
+	assertEqual(t, len(got), len(scenario.ExpectedResponses), "watch response count")
+	for i, want := range scenario.ExpectedResponses {
+		assertEqual(t, got[i].Header.Revision, want.Revision, "watch response revision")
+		assertEqual(t, got[i].IsProgressNotify(), want.ProgressNotify, "watch progress notify")
+		assertEqual(t, len(got[i].Events), len(want.Events), "watch event count")
+		for j, ev := range want.Events {
+			assertWatchEvent(t, got[i].Events[j], ev)
+		}
+	}
+
+	switch e := scenario.ExpectedError; {
+	case e == nil:
+		if gotErr != nil {
+			t.Fatalf("unexpected watch error: %v", gotErr)
+		}
+	case e.Type == "compacted":
+		var ce *CompactedError
+		if !errors.Is(gotErr, ErrCompacted) || !errors.As(gotErr, &ce) {
+			t.Fatalf("expected compacted error, got %v", gotErr)
+		}
+		assertEqual(t, ce.CompactRevision, e.CompactRevision, "compact revision")
+	case e.Type == "canceled":
+		var wce *WatchCanceledError
+		if !errors.Is(gotErr, ErrWatchCanceled) || !errors.As(gotErr, &wce) {
+			t.Fatalf("expected watch canceled error, got %v", gotErr)
+		}
+		assertEqual(t, wce.Reason, e.Reason, "cancel reason")
+	default:
+		t.Fatalf("unknown expected error type %q", e.Type)
+	}
+
+	reqs := fake.createRequests()
+	assertEqual(t, len(reqs), len(scenario.ExpectedRequests), "watch create request count")
+	for i, want := range scenario.ExpectedRequests {
+		req := reqs[i]
+		assertEqual(t, string(req.Table), scenario.Table, "watch table")
+		assertEqual(t, string(req.Key), scenario.Key, "watch key")
+		assertEqual(t, string(req.RangeEnd), want.RangeEnd, "watch range end")
+		assertEqual(t, req.StartRevision, want.StartRevision, "watch start revision")
+		assertEqual(t, req.PrevKv, want.PrevKV, "watch prevKV")
+		assertEqual(t, req.ProgressNotify, want.ProgressNotify, "watch progress notify")
+		assertEqual(t, req.Fragment, want.Fragment, "watch fragment")
+		assertEqual(t, len(req.Filters), len(want.Filters), "watch filter count")
+		for j, f := range want.Filters {
+			assertEqual(t, req.Filters[j].String(), f, "watch filter")
+		}
+	}
+}
+
+var grpcCodes = map[string]codes.Code{
+	"UNAVAILABLE":       codes.Unavailable,
+	"PERMISSION_DENIED": codes.PermissionDenied,
+	"INTERNAL":          codes.Internal,
+}
+
+func watchEventsToProto(t *testing.T, in []watchEvent) []*armadapb.Event {
+	t.Helper()
+	out := make([]*armadapb.Event, 0, len(in))
+	for _, ev := range in {
+		typ, ok := armadapb.Event_EventType_value[ev.Type]
+		if !ok {
+			t.Fatalf("unknown event type %q", ev.Type)
+		}
+		pev := &armadapb.Event{Type: armadapb.Event_EventType(typ), Kv: watchKVToProto(&ev.Kv)}
+		if ev.PrevKv != nil {
+			pev.PrevKv = watchKVToProto(ev.PrevKv)
+		}
+		out = append(out, pev)
+	}
+	return out
+}
+
+func watchKVToProto(kv *watchKV) *armadapb.KeyValue {
+	p := &armadapb.KeyValue{Key: []byte(kv.Key), CreateRevision: kv.CreateRevision, ModRevision: kv.ModRevision}
+	if kv.Value != "" {
+		p.Value = []byte(kv.Value)
+	}
+	return p
+}
+
+func assertWatchEvent(t *testing.T, got *Event, want watchEvent) {
+	t.Helper()
+	assertEqual(t, got.Type.String(), want.Type, "event type")
+	assertWatchKV(t, got.Kv, &want.Kv, "event kv")
+	if want.PrevKv == nil {
+		assertEqual(t, got.PrevKv == nil, true, "event prev kv unset")
+		return
+	}
+	if got.PrevKv == nil {
+		t.Fatal("event prev kv missing")
+	}
+	assertWatchKV(t, got.PrevKv, want.PrevKv, "event prev kv")
+}
+
+func assertWatchKV(t *testing.T, got *KeyValue, want *watchKV, field string) {
+	t.Helper()
+	assertEqual(t, string(got.Key), want.Key, field+" key")
+	assertEqual(t, string(got.Value), want.Value, field+" value")
+	assertEqual(t, got.CreateRevision, want.CreateRevision, field+" create revision")
+	assertEqual(t, got.ModRevision, want.ModRevision, field+" mod revision")
 }
 
 type fakeClusterServer struct {

@@ -33,7 +33,35 @@ type blackboxScenarios struct {
 	DeletePrefix   blackboxDeletePrefix   `json:"deletePrefix"`
 	TxnSuccess     blackboxTxnScenario    `json:"txnSuccess"`
 	TxnFailure     blackboxTxnScenario    `json:"txnFailure"`
+	Watch          blackboxWatch          `json:"watch"`
 	MemberList     blackboxMemberList     `json:"memberList"`
+}
+
+// blackboxWatch applies history, watches prefix from the first history
+// revision with prev KV, then expects the replayed history events followed by
+// the live change. A watch of MissingTable must fail as canceled.
+type blackboxWatch struct {
+	Table           string                `json:"table"`
+	MissingTable    string                `json:"missingTable"`
+	Prefix          string                `json:"prefix"`
+	History         []blackboxWatchChange `json:"history"`
+	ExpectedHistory []blackboxWatchEvent  `json:"expectedHistory"`
+	Live            blackboxWatchChange   `json:"live"`
+	ExpectedLive    blackboxWatchEvent    `json:"expectedLive"`
+}
+
+type blackboxWatchChange struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Delete bool   `json:"delete"`
+}
+
+type blackboxWatchEvent struct {
+	Type      string `json:"type"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	Create    bool   `json:"create"`
+	PrevValue string `json:"prevValue"`
 }
 
 type blackboxTableLifecycle struct {
@@ -312,6 +340,81 @@ func TestCoreBlackboxConformance(t *testing.T) {
 
 	t.Run("txn failure", func(t *testing.T) {
 		runGoBlackboxTxnScenario(t, ctx, client, fixture.Scenarios.TxnFailure)
+	})
+
+	t.Run("watch", func(t *testing.T) {
+		scenario := fixture.Scenarios.Watch
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+
+		apply := func(c blackboxWatchChange) {
+			t.Helper()
+			var err error
+			if c.Delete {
+				_, err = table.Delete(ctx, c.Key)
+			} else {
+				_, err = table.Put(ctx, c.Key, c.Value)
+			}
+			if err != nil {
+				t.Fatalf("apply change to %q failed: %v", c.Key, err)
+			}
+		}
+		apply(scenario.History[0])
+		first, err := table.Get(ctx, scenario.History[0].Key)
+		if err != nil || len(first.Kvs) != 1 {
+			t.Fatalf("get first history key failed: %v", err)
+		}
+		for _, c := range scenario.History[1:] {
+			apply(c)
+		}
+
+		wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		var events []*Event
+		lastRev := int64(0)
+		for resp, err := range client.Watch(wctx, scenario.Table, scenario.Prefix, WithPrefix(), WithRev(first.Kvs[0].ModRevision), WithPrevKV()) {
+			if err != nil {
+				t.Fatalf("watch failed after %d events: %v", len(events), err)
+			}
+			for _, ev := range resp.Events {
+				if ev.Kv.ModRevision < lastRev {
+					t.Fatalf("watch event revisions out of order: %d after %d", ev.Kv.ModRevision, lastRev)
+				}
+				lastRev = ev.Kv.ModRevision
+				events = append(events, ev)
+			}
+			if len(events) == len(scenario.ExpectedHistory) && len(resp.Events) > 0 {
+				apply(scenario.Live)
+			}
+			if len(events) > len(scenario.ExpectedHistory) {
+				break
+			}
+		}
+
+		want := append(slices.Clone(scenario.ExpectedHistory), scenario.ExpectedLive)
+		if len(events) != len(want) {
+			t.Fatalf("unexpected watch event count: got %d want %d", len(events), len(want))
+		}
+		for i, w := range want {
+			ev := events[i]
+			if ev.Type.String() != w.Type || string(ev.Kv.Key) != w.Key || string(ev.Kv.Value) != w.Value {
+				t.Fatalf("event %d: got %s %q=%q, want %s %q=%q", i, ev.Type, ev.Kv.Key, ev.Kv.Value, w.Type, w.Key, w.Value)
+			}
+			if w.Create && !ev.IsCreate() {
+				t.Fatalf("event %d: expected a create, got revisions %d/%d", i, ev.Kv.CreateRevision, ev.Kv.ModRevision)
+			}
+		}
+		live := events[len(events)-1]
+		if live.PrevKv == nil || string(live.PrevKv.Value) != scenario.ExpectedLive.PrevValue {
+			t.Fatalf("unexpected live prev kv: %+v", live.PrevKv)
+		}
+
+		for _, err := range client.Watch(wctx, scenario.MissingTable, scenario.Prefix, WithPrefix()) {
+			if !errors.Is(err, ErrWatchCanceled) {
+				t.Fatalf("expected watch of a missing table to be canceled, got %v", err)
+			}
+			break
+		}
 	})
 
 	t.Run("member list", func(t *testing.T) {
