@@ -63,6 +63,11 @@ message Command {
 
   // count if to count number of records affected by a command.
   bool count = 11;
+
+  // gc_horizon is the GC horizon of a GC command: the compacted Raft log index of the cluster that
+  // proposed it. leader_index cannot carry it across clusters, because replication sets leader_index
+  // to the index of the replicated entry. When unset, the command's sequence is the horizon.
+  optional uint64 gc_horizon = 12;
 }
 
 message CommandResult {
@@ -249,4 +254,25 @@ message KeyValue {
   int64 mod_revision = 3;
   // value is the value held by the key, in bytes.
   bytes value = 4;
+}
+
+// Event is a single change of one key, delivered by the Watch API.
+message Event {
+  enum EventType {
+    PUT = 0;
+    DELETE = 1;
+  }
+  // type is the kind of event. A PUT event means a new value was stored for the key.
+  // A DELETE event means the key was deleted.
+  EventType type = 1;
+  // kv holds the key-value pair after the event.
+  // A PUT event contains the key, value, create_revision and mod_revision.
+  // A DELETE event contains the key, the deleted incarnation's create_revision,
+  // and mod_revision set to the revision of the deletion.
+  KeyValue kv = 2;
+  // prev_kv holds the key-value pair before the event, when the watcher asked for it and the key
+  // had a live value before the event. It is unset for a PUT that creates or recreates the key.
+  // For events replayed from history it is best-effort: it is also unset when the previous
+  // version has already been garbage collected.
+  KeyValue prev_kv = 3;
 }
