@@ -36,6 +36,7 @@ type Client struct {
 	KV
 	Cluster
 	Tables
+	Watcher
 
 	conn *grpc.ClientConn
 
@@ -373,6 +374,7 @@ func newClient(cfg *config) (*Client, error) {
 	client.Cluster = newCluster(client)
 	client.Tables = newTables(client)
 	client.KV = newKV(client)
+	client.Watcher = newWatcher(client)
 
 	if cfg.RejectOldCluster {
 		if err := client.checkVersion(); err != nil {

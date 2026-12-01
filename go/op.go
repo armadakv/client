@@ -43,6 +43,11 @@ type Op struct {
 	// for watch, put, delete
 	prevKV bool
 
+	// for watch
+	filterPut      bool
+	filterDelete   bool
+	progressNotify bool
+
 	// for put
 	val []byte
 
@@ -142,6 +147,25 @@ func (op *Op) toRangeRequest(table string) *armadapb.RangeRequest {
 		MinCreateRevision: op.minCreateRev,
 		MaxCreateRevision: op.maxCreateRev,
 		Linearizable:      !op.serializable,
+	}
+	return r
+}
+
+func (op *Op) toWatchCreateRequest(table string) *armadapb.WatchCreateRequest {
+	r := &armadapb.WatchCreateRequest{
+		Table:          []byte(table),
+		Key:            op.key,
+		RangeEnd:       op.end,
+		StartRevision:  op.rev,
+		ProgressNotify: op.progressNotify,
+		PrevKv:         op.prevKV,
+		Fragment:       true,
+	}
+	if op.filterPut {
+		r.Filters = append(r.Filters, armadapb.WatchCreateRequest_NOPUT)
+	}
+	if op.filterDelete {
+		r.Filters = append(r.Filters, armadapb.WatchCreateRequest_NODELETE)
 	}
 	return r
 }
@@ -286,6 +310,29 @@ func OpPut(key, val string, opts ...OpOption) Op {
 	return ret
 }
 
+func opWatch(key string, opts ...OpOption) Op {
+	if IsOptsWithPrefix(opts) && IsOptsWithFromKey(opts) {
+		panic("`WithPrefix` and `WithFromKey` cannot be set at the same time, choose one")
+	}
+	ret := Op{key: []byte(key)}
+	ret.applyOpts(opts)
+	switch {
+	case ret.limit != 0:
+		panic("unexpected limit in watch")
+	case ret.serializable:
+		panic("unexpected serializable in watch")
+	case ret.keysOnly, ret.countOnly:
+		panic("unexpected keysOnly or countOnly in watch")
+	case ret.count:
+		panic("unexpected count in watch")
+	case ret.minModRev != 0, ret.maxModRev != 0, ret.minCreateRev != 0, ret.maxCreateRev != 0:
+		panic("unexpected revision filter in watch")
+	case ret.rev < 0:
+		panic("negative start revision in watch")
+	}
+	return ret
+}
+
 // OpTxn returns "txn" operation based on given transaction conditions.
 func OpTxn(cmps []Cmp, thenOps []Op, elseOps []Op) Op {
 	return Op{t: tTxn, cmps: cmps, thenOps: thenOps, elseOps: elseOps}
@@ -417,6 +464,22 @@ func WithPrevKV() OpOption {
 	return func(op *Op) {
 		op.prevKV = true
 	}
+}
+
+// WithFilterPut discards PUT events from the watcher.
+func WithFilterPut() OpOption {
+	return func(op *Op) { op.filterPut = true }
+}
+
+// WithFilterDelete discards DELETE events from the watcher.
+func WithFilterDelete() OpOption {
+	return func(op *Op) { op.filterDelete = true }
+}
+
+// WithProgressNotify makes the watcher receive periodic progress notifications
+// while there are no events.
+func WithProgressNotify() OpOption {
+	return func(op *Op) { op.progressNotify = true }
 }
 
 // WithCount makes the 'Delete' request return also count of deleted key-value pairs.
