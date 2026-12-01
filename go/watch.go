@@ -192,7 +192,7 @@ func (w *watcher) stream(ctx context.Context, req *armadapb.WatchCreateRequest, 
 		events := append(pending, resp.GetEvents()...)
 		pending = nil
 		if len(events) == 0 {
-			req.StartRevision = revisionAfter(resp)
+			req.StartRevision = max(req.StartRevision, revisionAfter(resp))
 		} else {
 			req.StartRevision = events[len(events)-1].GetKv().GetModRevision() + 1
 		}
