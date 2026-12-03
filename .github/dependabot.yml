@@ -8,10 +8,10 @@ updates:
   - package-ecosystem: gomod
     directories:
       - /go
-      - /go/plugin/rotel
-      - /go/plugin/rprom
-      - /go/plugin/rzap
-      - /go/plugin/rlogrus
+      - /go/plugin/arotel
+      - /go/plugin/arprom
+      - /go/plugin/arzap
+      - /go/plugin/arlogrus
     schedule:
       interval: weekly
     groups:

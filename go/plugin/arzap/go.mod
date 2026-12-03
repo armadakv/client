@@ -1,4 +1,4 @@
-module github.com/armadakv/client/go/plugin/rzap
+module github.com/armadakv/client/go/plugin/arzap
 
 go 1.26.0
 

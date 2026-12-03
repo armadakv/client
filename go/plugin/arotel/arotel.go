@@ -1,6 +1,6 @@
 // Copyright JAMF Software, LLC
 
-package rotel
+package arotel
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const instrumentationName = "github.com/armadakv/client/go/plugin/rotel"
+const instrumentationName = "github.com/armadakv/client/go/plugin/arotel"
 
 // NewTracing returns a new Tracing that adds opentelemetry tracing to the client.
 func NewTracing(opts ...Opt) *Tracing {

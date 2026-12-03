@@ -1,6 +1,6 @@
 // Copyright JAMF Software, LLC
 
-package rprom
+package arprom
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
@@ -48,7 +48,7 @@ func (o opt) apply(c *cfg) { o.fn(c) }
 // tailored to broadly measure the kafka timings (in seconds).
 var DefBuckets = []float64{0.001, 0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.128, 0.256, 0.512, 1.024, 2.048}
 
-// A Histogram is an identifier for a rprom histogram that can be enabled
+// A Histogram is an identifier for an arprom histogram that can be enabled
 type Histogram uint8
 
 const (
@@ -102,14 +102,14 @@ func WithClientLabel() Opt {
 	return opt{func(c *cfg) { c.withClientLabel = true }}
 }
 
-// Subsystem sets the subsystem for the rprom metrics, overriding the default
+// Subsystem sets the subsystem for the arprom metrics, overriding the default
 // empty string.
 func Subsystem(ss string) Opt {
 	return opt{func(c *cfg) { c.subsystem = ss }}
 }
 
 // Buckets sets the buckets to be used with Histograms, overriding the default
-// of [rprom.DefBuckets]. If custom buckets per histogram is needed,
+// of [arprom.DefBuckets]. If custom buckets per histogram is needed,
 // HistogramOpts can be used.
 func Buckets(buckets []float64) Opt {
 	return opt{func(c *cfg) { c.defBuckets = buckets }}
@@ -118,15 +118,15 @@ func Buckets(buckets []float64) Opt {
 // HistogramsFromOpts allows the user full control of what histograms to enable
 // and define buckets to be used with each histogram.
 //
-//	metrics, _ := rprom.NewMetrics(
-//	 rprom.HistogramsFromOpts(
-//	 	rprom.HistogramOpts{
-//	 		Enable:  rprom.ReadWait,
+//	metrics, _ := arprom.NewMetrics(
+//	 arprom.HistogramsFromOpts(
+//	 	arprom.HistogramOpts{
+//	 		Enable:  arprom.ReadWait,
 //	 		Buckets: prometheus.LinearBuckets(10, 10, 8),
 //	 	},
-//	 	rprom.HistogramOpts{
-//	 		Enable: rprom.ReadeTime,
-//	 		// rprom default bucket will be used
+//	 	arprom.HistogramOpts{
+//	 		Enable: arprom.ReadeTime,
+//	 		// arprom default bucket will be used
 //	 	},
 //	 ),
 //	)
@@ -139,12 +139,12 @@ func HistogramsFromOpts(hs ...HistogramOpts) Opt {
 	}}
 }
 
-// Histograms sets the histograms to be enabled for rprom, overiding the
+// Histograms sets the histograms to be enabled for arprom, overiding the
 // default of disabling all histograms.
 //
-//	metrics, _ := rprom.NewMetrics(
-//		rprom.Histograms(
-//			rprom.RequestDurationE2E,
+//	metrics, _ := arprom.NewMetrics(
+//		arprom.Histograms(
+//			arprom.RequestDurationE2E,
 //		),
 //	)
 func Histograms(hs ...Histogram) Opt {

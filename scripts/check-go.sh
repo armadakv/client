@@ -6,10 +6,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 modules=(
   "go"
-  "go/plugin/rprom"
-  "go/plugin/rzap"
-  "go/plugin/rlogrus"
-  "go/plugin/rotel"
+  "go/plugin/arprom"
+  "go/plugin/arzap"
+  "go/plugin/arlogrus"
+  "go/plugin/arotel"
 )
 
 for module in "${modules[@]}"; do

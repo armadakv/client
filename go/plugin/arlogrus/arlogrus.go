@@ -1,6 +1,6 @@
 // Copyright JAMF Software, LLC
 
-package rlogrus
+package arlogrus
 
 import (
 	"github.com/sirupsen/logrus"

@@ -8,7 +8,7 @@ One version `vX.Y.Z` for the whole repo. A release tags every module on the same
 | `github.com/armadakv/client/go` | `go/vX.Y.Z` | Go proxy |
 | Go plugins | `go/plugin/<name>/vX.Y.Z` | Go proxy |
 
-`rotel` and `rprom` require the core at the release version; their `replace` is for local development only.
+`arotel` and `arprom` require the core at the release version; their `replace` is for local development only.
 Between releases `java/gradle.properties` holds the next `-SNAPSHOT`, which every push to `main` publishes
 to GitHub Packages.
 
