@@ -14,12 +14,17 @@ import io.armadakv.core.options.OptionsUtil;
 import io.armadakv.core.options.WatchOption;
 import io.grpc.Channel;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 public class WatchImpl extends Impl implements Watch {
 
     private static final ByteString ALL_KEYS = ByteString.copyFrom(new byte[]{0});
 
     private final WatchGrpc.WatchStub stub;
     private final RetryConfig retryConfig;
+    private final Set<WatcherImpl> watchers = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
 
     WatchImpl(Channel channel, RetryConfig retryConfig) {
         super(retryConfig);
@@ -34,7 +39,25 @@ public class WatchImpl extends Impl implements Watch {
 
     @Override
     public Watcher watch(ByteSequence table, ByteSequence key, WatchOption option) {
-        return new WatcherImpl(stub, createRequest(table, key, option), option.getStartRevision(), retryConfig);
+        if (closed) {
+            throw new IllegalStateException("watch client is closed");
+        }
+        var watcher = new WatcherImpl(stub, createRequest(table, key, option), option.getStartRevision(), retryConfig, watchers::remove);
+        watchers.add(watcher);
+        // A close racing with this call may have missed the new watcher.
+        if (closed) {
+            watcher.close();
+        }
+        return watcher;
+    }
+
+    /**
+     * Closes every open watcher and rejects new watches.
+     */
+    @Override
+    public void close() {
+        closed = true;
+        watchers.forEach(WatcherImpl::close);
     }
 
     static WatchCreateRequest createRequest(ByteSequence table, ByteSequence key, WatchOption option) {

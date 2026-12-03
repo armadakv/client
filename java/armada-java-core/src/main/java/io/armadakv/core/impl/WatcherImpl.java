@@ -31,6 +31,7 @@ import java.util.NoSuchElementException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 final class WatcherImpl implements Watch.Watcher {
 
@@ -40,6 +41,7 @@ final class WatcherImpl implements Watch.Watcher {
     private final WatchGrpc.WatchStub stub;
     private final WatchCreateRequest request;
     private final RetryConfig retryConfig;
+    private final Consumer<WatcherImpl> onClose;
     private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
     private final Object lock = new Object();
     private final List<Mvcc.Event> fragments = new ArrayList<>();
@@ -55,10 +57,11 @@ final class WatcherImpl implements Watch.Watcher {
     private WatchResponse next;
     private RuntimeException failure;
 
-    WatcherImpl(WatchGrpc.WatchStub stub, WatchCreateRequest request, long startRevision, RetryConfig retryConfig) {
+    WatcherImpl(WatchGrpc.WatchStub stub, WatchCreateRequest request, long startRevision, RetryConfig retryConfig, Consumer<WatcherImpl> onClose) {
         this.stub = stub;
         this.request = request;
         this.retryConfig = retryConfig;
+        this.onClose = onClose;
         this.nextRevision = startRevision;
         start();
     }
@@ -130,6 +133,7 @@ final class WatcherImpl implements Watch.Watcher {
             }
         }
         queue.offer(CLOSED);
+        onClose.accept(this);
     }
 
     private Call currentCall() {

@@ -45,6 +45,7 @@ public final class ClientImpl implements Client {
 
     @Override
     public void close() throws Exception {
+        watchClient.close();
         channel.shutdown();
     }
 }

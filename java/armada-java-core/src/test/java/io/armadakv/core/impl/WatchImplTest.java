@@ -304,6 +304,40 @@ class WatchImplTest {
     }
 
     @Test
+    void closingWatchClientClosesWatchersAndRejectsNewOnes() throws Exception {
+        service.script((create, stream) -> stream.send(created(10)));
+
+        var watcher = client.watch(TABLE, KEY);
+        var result = new AtomicReference<Boolean>();
+        var consumer = new Thread(() -> result.set(watcher.hasNext()));
+        consumer.start();
+
+        var stream = service.awaitStream(0);
+        stream.awaitCreated();
+        client.close();
+        consumer.join(5000);
+
+        assertThat(result.get()).isFalse();
+        assertThat(stream.awaitCancel()).isTrue();
+        assertThat(catchThrowable(() -> client.watch(TABLE, KEY))).isInstanceOf(IllegalStateException.class);
+        assertThat(service.creates).hasSize(1);
+    }
+
+    @Test
+    void closingClientClosesWatchers() throws Exception {
+        service.script((create, stream) -> stream.send(created(10)));
+
+        var owner = new ClientImpl(server.getChannel(), RetryConfig.NO_RETRY);
+        var watcher = owner.getWatchClient().watch(TABLE, KEY);
+        var stream = service.awaitStream(0);
+        stream.awaitCreated();
+        owner.close();
+
+        assertThat(stream.awaitCancel()).isTrue();
+        assertThat(watcher.hasNext()).isFalse();
+    }
+
+    @Test
     void interruptCancelsCall() throws Exception {
         service.script((create, stream) -> stream.send(created(10)));
 
