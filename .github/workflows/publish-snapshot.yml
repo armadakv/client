@@ -24,19 +24,28 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+      # The release commit carries a release version; it is published by release.yml.
+      - name: Check for a snapshot version
+        id: version
+        working-directory: java
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          if [[ "${version}" == *-SNAPSHOT ]]; then
+            echo "snapshot=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::version ${version} is a release, not publishing a snapshot"
+          fi
       - name: Install Java
+        if: steps.version.outputs.snapshot == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - name: Setup Gradle
+        if: steps.version.outputs.snapshot == 'true'
         uses: gradle/actions/setup-gradle@v4
-      - name: Require a snapshot version
-        working-directory: java
-        run: |
-          version=$(sed -n 's/^version=//p' gradle.properties)
-          if [[ "${version}" != *-SNAPSHOT ]]; then echo "version ${version} is not a snapshot" >&2; exit 1; fi
       - name: Publish
+        if: steps.version.outputs.snapshot == 'true'
         working-directory: java
         run: ./gradlew publishAllPublicationsToGitHubPackagesRepository
         env:
