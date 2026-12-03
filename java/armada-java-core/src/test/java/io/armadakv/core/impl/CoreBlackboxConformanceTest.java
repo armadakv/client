@@ -5,13 +5,17 @@
 package io.armadakv.core.impl;
 
 import io.armadakv.core.Client;
+import io.armadakv.core.CompactedException;
+import io.armadakv.core.WatchException;
 import io.armadakv.core.api.ByteSequence;
 import io.armadakv.core.api.TableInfo;
 import io.armadakv.core.api.TxnResponse;
+import io.armadakv.core.api.WatchEvent;
 import io.armadakv.core.api.op.Cmp;
 import io.armadakv.core.api.op.CmpTarget;
 import io.armadakv.core.api.op.Op;
 import io.armadakv.core.options.GetOption;
+import io.armadakv.core.options.WatchOption;
 import io.armadakv.test.Armada;
 import io.armadakv.test.ArmadaCluster;
 import io.grpc.Status;
@@ -29,11 +33,13 @@ import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CoreBlackboxConformanceTest {
@@ -229,6 +235,63 @@ class CoreBlackboxConformanceTest {
         }
     }
 
+    @Test
+    void watchScenario() {
+        var scenario = fixture.scenarios().watch();
+        createTable(scenario.table());
+
+        long first = apply(scenario.table(), scenario.history().get(0));
+        for (var change : scenario.history().subList(1, scenario.history().size())) {
+            apply(scenario.table(), change);
+        }
+
+        var want = new ArrayList<>(scenario.expectedHistory());
+        want.add(scenario.expectedLive());
+        var events = new ArrayList<WatchEvent>();
+        var option = WatchOption.builder().isPrefix(true).withStartRevision(first).withPrevKV().build();
+        try (var watcher = client.getWatchClient().watch(bytes(scenario.table()), bytes(scenario.prefix()), option)) {
+            long lastRev = 0;
+            while (events.size() < want.size()) {
+                var response = watcher.next();
+                for (var event : response.events()) {
+                    assertThat(event.kv().modRevision()).isGreaterThanOrEqualTo(lastRev);
+                    lastRev = event.kv().modRevision();
+                    events.add(event);
+                }
+                if (events.size() == scenario.expectedHistory().size() && !response.events().isEmpty()) {
+                    apply(scenario.table(), scenario.live());
+                }
+            }
+        }
+
+        assertThat(events).hasSize(want.size());
+        for (int i = 0; i < want.size(); i++) {
+            var ev = events.get(i);
+            var w = want.get(i);
+            assertThat(ev.type().name()).isEqualTo(w.type());
+            assertThat(ev.kv().key().toString()).isEqualTo(w.key());
+            assertThat(ev.kv().value().toString()).isEqualTo(w.value() == null ? "" : w.value());
+            if (w.create()) {
+                assertThat(ev.kv().createRevision()).isEqualTo(ev.kv().modRevision());
+            }
+        }
+        var live = events.get(events.size() - 1);
+        assertThat(live.prevKv()).isNotNull();
+        assertThat(live.prevKv().value().toString()).isEqualTo(scenario.expectedLive().prevValue());
+
+        try (var watcher = client.getWatchClient().watch(bytes(scenario.missingTable()), bytes(scenario.prefix()), WatchOption.builder().isPrefix(true).build())) {
+            var thrown = catchThrowable(watcher::hasNext);
+            assertThat(thrown).isInstanceOf(WatchException.class).isNotInstanceOf(CompactedException.class);
+        }
+    }
+
+    private long apply(String table, BlackboxWatchChange change) {
+        if (change.delete()) {
+            return client.getKVClient().delete(bytes(table), bytes(change.key())).header().getRevision();
+        }
+        return client.getKVClient().put(bytes(table), bytes(change.key()), bytes(change.value())).header().getRevision();
+    }
+
     private void createTable(String table) {
         client.getTablesClient().createTable(table);
     }
@@ -282,8 +345,19 @@ class CoreBlackboxConformanceTest {
             BlackboxDeletePrefix deletePrefix,
             BlackboxTxnScenario txnSuccess,
             BlackboxTxnScenario txnFailure,
+            BlackboxWatch watch,
             BlackboxMemberList memberList
     ) {
+    }
+
+    record BlackboxWatch(String table, String missingTable, String prefix, List<BlackboxWatchChange> history,
+                         List<BlackboxWatchEvent> expectedHistory, BlackboxWatchChange live, BlackboxWatchEvent expectedLive) {
+    }
+
+    record BlackboxWatchChange(String key, String value, boolean delete) {
+    }
+
+    record BlackboxWatchEvent(String type, String key, String value, boolean create, String prevValue) {
     }
 
     record BlackboxTableLifecycle(String table) {

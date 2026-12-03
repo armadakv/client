@@ -15,13 +15,20 @@ import armada.v1.RangeRequest;
 import armada.v1.RangeResponse;
 import armada.v1.ResponseHeader;
 import armada.v1.TxnRequest;
+import armada.v1.WatchCreateRequest;
+import armada.v1.WatchGrpc;
+import armada.v1.WatchRequest;
 import com.google.protobuf.ByteString;
+import io.armadakv.core.CompactedException;
 import io.armadakv.core.RetryConfig;
+import io.armadakv.core.WatchException;
 import io.armadakv.core.api.ByteSequence;
 import io.armadakv.core.api.DeleteResponse;
 import io.armadakv.core.api.GetResponse;
 import io.armadakv.core.api.PutResponse;
 import io.armadakv.core.api.TxnResponse;
+import io.armadakv.core.api.WatchEvent;
+import io.armadakv.core.api.WatchResponse;
 import io.armadakv.core.api.op.Cmp;
 import io.armadakv.core.api.op.CmpTarget;
 import io.armadakv.core.api.op.Op;
@@ -29,6 +36,7 @@ import io.armadakv.core.encoding.SnappyCodec;
 import io.armadakv.core.options.DeleteOption;
 import io.armadakv.core.options.GetOption;
 import io.armadakv.core.options.PutOption;
+import io.armadakv.core.options.WatchOption;
 import io.grpc.Codec;
 import io.grpc.CompressorRegistry;
 import io.grpc.DecompressorRegistry;
@@ -43,6 +51,7 @@ import io.grpc.util.MutableHandlerRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import mvcc.v1.Mvcc;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -52,6 +61,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,6 +71,7 @@ class CoreConformanceTest {
 
     private KVImpl kvClient;
     private ClusterImpl clusterClient;
+    private WatchImpl watchClient;
     private CoreConformanceFixture fixture;
     private ManagedChannel channel;
     private Server server;
@@ -95,6 +106,7 @@ class CoreConformanceTest {
 
         kvClient = new KVImpl(channel, RetryConfig.NO_RETRY);
         clusterClient = new ClusterImpl(channel, RetryConfig.NO_RETRY);
+        watchClient = new WatchImpl(channel, RetryConfig.NO_RETRY);
         fixture = CoreConformanceFixture.load();
     }
 
@@ -458,6 +470,166 @@ class CoreConformanceTest {
         assertThat(response.members().get(0).clientURLs()).containsExactlyElementsOf(scenario.members().get(0).clientURLs());
     }
 
+    @Test
+    @Timeout(10)
+    void watchOptionsScenario() {
+        runWatchScenario(fixture.scenarios().watchOptions());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchFiltersScenario() {
+        runWatchScenario(fixture.scenarios().watchFilters());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchFragmentsScenario() {
+        runWatchScenario(fixture.scenarios().watchFragments());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchProgressResumeScenario() {
+        runWatchScenario(fixture.scenarios().watchProgressResume());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchResumeAfterEventsScenario() {
+        runWatchScenario(fixture.scenarios().watchResumeAfterEvents());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchResumeStartNowScenario() {
+        runWatchScenario(fixture.scenarios().watchResumeStartNow());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchCompactedScenario() {
+        runWatchScenario(fixture.scenarios().watchCompacted());
+    }
+
+    @Test
+    @Timeout(10)
+    void watchCreateCanceledScenario() {
+        runWatchScenario(fixture.scenarios().watchCreateCanceled());
+    }
+
+    private void runWatchScenario(WatchScenario scenario) {
+        var stub = new WatchConformanceStub(scenario.streams());
+        serviceRegistry.addService(stub);
+
+        var o = scenario.options();
+        var option = WatchOption.builder().isPrefix(o.prefix()).withStartRevision(o.startRevision());
+        if (o.rangeEnd() != null && !o.rangeEnd().isEmpty()) {
+            option.withRange(bytes(o.rangeEnd()));
+        }
+        if (o.prevKV()) {
+            option.withPrevKV();
+        }
+        if (o.progressNotify()) {
+            option.withProgressNotify();
+        }
+        if (o.filterPut()) {
+            option.withNoPut();
+        }
+        if (o.filterDelete()) {
+            option.withNoDelete();
+        }
+
+        var got = new ArrayList<WatchResponse>();
+        RuntimeException gotError = null;
+        try (var watcher = watchClient.watch(bytes(scenario.table()), bytes(scenario.key()), option.build())) {
+            while (scenario.expectedError() != null || got.size() < scenario.expectedResponses().size()) {
+                got.add(watcher.next());
+            }
+        } catch (WatchException | StatusRuntimeException e) {
+            gotError = e;
+        }
+
+        assertThat(got).hasSize(scenario.expectedResponses().size());
+        for (int i = 0; i < got.size(); i++) {
+            var want = scenario.expectedResponses().get(i);
+            assertThat(got.get(i).header().getRevision()).isEqualTo(want.revision());
+            assertThat(got.get(i).isProgressNotify()).isEqualTo(want.progressNotify());
+            assertThat(got.get(i).events()).hasSize(want.events().size());
+            for (int j = 0; j < want.events().size(); j++) {
+                assertWatchEvent(got.get(i).events().get(j), want.events().get(j));
+            }
+        }
+
+        var e = scenario.expectedError();
+        if (e == null) {
+            assertThat(gotError).isNull();
+        } else if ("compacted".equals(e.type())) {
+            assertThat(gotError).isInstanceOf(CompactedException.class);
+            assertThat(((CompactedException) gotError).getCompactRevision()).isEqualTo(e.compactRevision());
+        } else if ("canceled".equals(e.type())) {
+            assertThat(gotError).isExactlyInstanceOf(WatchException.class);
+            assertThat(((WatchException) gotError).getCancelReason()).isEqualTo(e.reason());
+        } else {
+            throw new AssertionError("unknown expected error type " + e.type());
+        }
+
+        assertThat(stub.creates).hasSize(scenario.expectedRequests().size());
+        for (int i = 0; i < stub.creates.size(); i++) {
+            var req = stub.creates.get(i);
+            var want = scenario.expectedRequests().get(i);
+            assertThat(req.getTable().toStringUtf8()).isEqualTo(scenario.table());
+            assertThat(req.getKey().toStringUtf8()).isEqualTo(scenario.key());
+            assertThat(req.getRangeEnd().toStringUtf8()).isEqualTo(want.rangeEnd());
+            assertThat(req.getStartRevision()).isEqualTo(want.startRevision());
+            assertThat(req.getPrevKv()).isEqualTo(want.prevKV());
+            assertThat(req.getProgressNotify()).isEqualTo(want.progressNotify());
+            assertThat(req.getFragment()).isEqualTo(want.fragment());
+            assertThat(req.getFiltersList()).extracting(Enum::name).containsExactlyElementsOf(want.filters());
+        }
+    }
+
+    private static void assertWatchEvent(WatchEvent got, WatchEventFixture want) {
+        assertThat(got.type().name()).isEqualTo(want.type());
+        assertWatchKv(got.kv(), want.kv());
+        if (want.prevKv() == null) {
+            assertThat(got.prevKv()).isNull();
+        } else {
+            assertWatchKv(got.prevKv(), want.prevKv());
+        }
+    }
+
+    private static void assertWatchKv(io.armadakv.core.api.KeyValue got, WatchKvFixture want) {
+        assertThat(got.key().toString()).isEqualTo(want.key());
+        assertThat(got.value().toString()).isEqualTo(want.value() == null ? "" : want.value());
+        assertThat(got.createRevision()).isEqualTo(want.createRevision());
+        assertThat(got.modRevision()).isEqualTo(want.modRevision());
+    }
+
+    private static List<Mvcc.Event> watchEvents(List<WatchEventFixture> events) {
+        if (events == null) {
+            return List.of();
+        }
+        return events.stream().map(e -> {
+            var event = Mvcc.Event.newBuilder()
+                    .setType(Mvcc.Event.EventType.valueOf(e.type()))
+                    .setKv(watchKv(e.kv()));
+            if (e.prevKv() != null) {
+                event.setPrevKv(watchKv(e.prevKv()));
+            }
+            return event.build();
+        }).toList();
+    }
+
+    private static Mvcc.KeyValue watchKv(WatchKvFixture kv) {
+        return Mvcc.KeyValue.newBuilder()
+                .setKey(ByteString.copyFromUtf8(kv.key()))
+                .setValue(ByteString.copyFromUtf8(kv.value() == null ? "" : kv.value()))
+                .setCreateRevision(kv.createRevision())
+                .setModRevision(kv.modRevision())
+                .build();
+    }
+
     private static ByteSequence bytes(String value) {
         return ByteSequence.fromUtf8String(value);
     }
@@ -532,6 +704,58 @@ class CoreConformanceTest {
         }
     }
 
+    private static final class WatchConformanceStub extends WatchGrpc.WatchImplBase {
+        private final List<WatchStreamFixture> streams;
+        private final List<WatchCreateRequest> creates = new CopyOnWriteArrayList<>();
+
+        WatchConformanceStub(List<WatchStreamFixture> streams) {
+            this.streams = streams;
+        }
+
+        @Override
+        public StreamObserver<WatchRequest> watch(StreamObserver<armada.v1.WatchResponse> responseObserver) {
+            return new StreamObserver<>() {
+                @Override
+                public void onNext(WatchRequest value) {
+                    if (!value.hasCreateRequest()) {
+                        return;
+                    }
+                    int index = creates.size();
+                    creates.add(value.getCreateRequest());
+                    if (index >= streams.size()) {
+                        responseObserver.onError(Status.INTERNAL.withDescription("unexpected stream").asRuntimeException());
+                        return;
+                    }
+                    var stream = streams.get(index);
+                    for (var r : stream.responses()) {
+                        responseObserver.onNext(armada.v1.WatchResponse.newBuilder()
+                                .setHeader(header(r.header() == null ? 0 : r.header().revision()))
+                                .setWatchId(1)
+                                .setCreated(r.created())
+                                .setCanceled(r.canceled())
+                                .setCompactRevision(r.compactRevision())
+                                .setCancelReason(r.cancelReason() == null ? "" : r.cancelReason())
+                                .setFragment(r.fragment())
+                                .addAllEvents(watchEvents(r.events()))
+                                .build());
+                    }
+                    if (stream.error() != null && !stream.error().isEmpty()) {
+                        responseObserver.onError(Status.fromCode(Status.Code.valueOf(stream.error()))
+                                .withDescription("conformance stream error").asRuntimeException());
+                    }
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                }
+
+                @Override
+                public void onCompleted() {
+                }
+            };
+        }
+    }
+
     private static final class ClusterConformanceStub extends ClusterGrpc.ClusterImplBase {
         private MemberListResponse response = MemberListResponse.getDefaultInstance();
 
@@ -569,8 +793,48 @@ class CoreConformanceTest {
             TxnScenario txnCompareAndOps,
             TxnScenario txnFailureOps,
             ErrorScenario getUnavailableError,
-            MemberListScenario memberList
+            MemberListScenario memberList,
+            WatchScenario watchOptions,
+            WatchScenario watchFilters,
+            WatchScenario watchFragments,
+            WatchScenario watchProgressResume,
+            WatchScenario watchResumeAfterEvents,
+            WatchScenario watchResumeStartNow,
+            WatchScenario watchCompacted,
+            WatchScenario watchCreateCanceled
     ) {
+    }
+
+    record WatchScenario(String table, String key, WatchOptions options, List<WatchStreamFixture> streams,
+                         List<WatchExpectedRequest> expectedRequests, List<WatchExpectedResponse> expectedResponses,
+                         WatchExpectedError expectedError) {
+    }
+
+    record WatchOptions(String rangeEnd, boolean prefix, long startRevision, boolean prevKV, boolean progressNotify,
+                        boolean filterPut, boolean filterDelete) {
+    }
+
+    record WatchStreamFixture(List<WatchResponseFixture> responses, String error) {
+    }
+
+    record WatchResponseFixture(HeaderFixture header, boolean created, boolean canceled, long compactRevision,
+                                String cancelReason, boolean fragment, List<WatchEventFixture> events) {
+    }
+
+    record WatchEventFixture(String type, WatchKvFixture kv, WatchKvFixture prevKv) {
+    }
+
+    record WatchKvFixture(String key, String value, long createRevision, long modRevision) {
+    }
+
+    record WatchExpectedRequest(String rangeEnd, long startRevision, boolean prevKV, boolean progressNotify, boolean fragment,
+                                List<String> filters) {
+    }
+
+    record WatchExpectedResponse(long revision, boolean progressNotify, List<WatchEventFixture> events) {
+    }
+
+    record WatchExpectedError(String type, long compactRevision, String reason) {
     }
 
     record RangeScenario(String table, String key, RangeOptions options, RangeExpectedRequest expectedRequest, RangeResponseFixture response) {
