@@ -199,8 +199,8 @@ func (w *watcher) stream(ctx context.Context, req *armadapb.WatchCreateRequest, 
 		case resp.GetCreated():
 			if req.StartRevision == 0 {
 				req.StartRevision = revisionAfter(resp)
+				progressed = true
 			}
-			progressed = true
 			continue
 		case resp.GetFragment():
 			pending = append(pending, resp.GetEvents()...)

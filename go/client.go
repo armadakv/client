@@ -373,6 +373,7 @@ func newClient(cfg *config) (*Client, error) {
 
 	client.Cluster = newCluster(client)
 	client.Tables = newTables(client)
+	client.cfg.Hooks = cfg.Hooks
 	client.Watcher = newWatcher(client)
 	client.KV = newKV(client)
 
