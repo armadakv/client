@@ -79,6 +79,7 @@ class WatchIntegrationTest {
             var events = take(watcher, 2);
             assertThat(events).extracting(e -> e.kv().key().toString()).containsExactly("p/a", "p/b");
             assertThat(events.get(0).kv().modRevision()).isEqualTo(first);
+            assertThat(kv.get(TABLE, key("p/b")).kvs()).containsExactly(events.get(1).kv());
 
             kv.delete(TABLE, key("p/a"));
             var deleted = take(watcher, 1).get(0);

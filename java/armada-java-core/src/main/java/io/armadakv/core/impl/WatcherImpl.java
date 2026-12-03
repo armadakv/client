@@ -234,12 +234,9 @@ final class WatcherImpl implements Watch.Watcher {
 
     private static WatchEvent toEvent(Mvcc.Event event) {
         var type = event.getType() == Mvcc.Event.EventType.DELETE ? WatchEvent.EventType.DELETE : WatchEvent.EventType.PUT;
-        return new WatchEvent(type, toKeyValue(event.getKv()), event.hasPrevKv() ? toKeyValue(event.getPrevKv()) : null);
+        return new WatchEvent(type, KeyValues.from(event.getKv()), event.hasPrevKv() ? KeyValues.from(event.getPrevKv()) : null);
     }
 
-    private static KeyValue toKeyValue(Mvcc.KeyValue kv) {
-        return new KeyValue(ByteSequence.from(kv.getKey()), ByteSequence.from(kv.getValue()), kv.getCreateRevision(), kv.getModRevision());
-    }
 
     private record Signal(Call source, armada.v1.WatchResponse response, Throwable error) {
     }
