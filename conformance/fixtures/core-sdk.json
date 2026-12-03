@@ -385,6 +385,754 @@
           ]
         }
       ]
+    },
+    "watchOptions": {
+      "table": "conformance-core",
+      "key": "pref/",
+      "options": {
+        "prefix": true,
+        "startRevision": 5,
+        "prevKV": true,
+        "progressNotify": true,
+        "filterDelete": false,
+        "filterPut": false
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 9
+              }
+            },
+            {
+              "header": {
+                "revision": 9
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "pref/a",
+                    "value": "2",
+                    "createRevision": 3,
+                    "modRevision": 9
+                  },
+                  "prevKv": {
+                    "key": "pref/a",
+                    "value": "1",
+                    "createRevision": 3,
+                    "modRevision": 3
+                  }
+                },
+                {
+                  "type": "DELETE",
+                  "kv": {
+                    "key": "pref/b",
+                    "createRevision": 4,
+                    "modRevision": 9
+                  },
+                  "prevKv": {
+                    "key": "pref/b",
+                    "value": "x",
+                    "createRevision": 4,
+                    "modRevision": 4
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "pref0",
+          "startRevision": 5,
+          "prevKV": true,
+          "progressNotify": true,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 9,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "pref/a",
+                "value": "2",
+                "createRevision": 3,
+                "modRevision": 9
+              },
+              "prevKv": {
+                "key": "pref/a",
+                "value": "1",
+                "createRevision": 3,
+                "modRevision": 3
+              }
+            },
+            {
+              "type": "DELETE",
+              "kv": {
+                "key": "pref/b",
+                "createRevision": 4,
+                "modRevision": 9
+              },
+              "prevKv": {
+                "key": "pref/b",
+                "value": "x",
+                "createRevision": 4,
+                "modRevision": 4
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchFilters": {
+      "table": "conformance-core",
+      "key": "alpha",
+      "options": {
+        "rangeEnd": "omega",
+        "filterDelete": true
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 9
+              }
+            },
+            {
+              "header": {
+                "revision": 10
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "beta",
+                    "value": "1",
+                    "createRevision": 10,
+                    "modRevision": 10
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "omega",
+          "startRevision": 0,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": [
+            "NODELETE"
+          ]
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 10,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "beta",
+                "value": "1",
+                "createRevision": 10,
+                "modRevision": 10
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchFragments": {
+      "table": "conformance-core",
+      "key": "pref/",
+      "options": {
+        "prefix": true
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 5
+              }
+            },
+            {
+              "header": {
+                "revision": 6
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "pref/a",
+                    "value": "1",
+                    "createRevision": 6,
+                    "modRevision": 6
+                  }
+                }
+              ],
+              "fragment": true
+            },
+            {
+              "header": {
+                "revision": 6
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "pref/b",
+                    "value": "2",
+                    "createRevision": 6,
+                    "modRevision": 6
+                  }
+                }
+              ],
+              "fragment": true
+            },
+            {
+              "header": {
+                "revision": 7
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "pref/c",
+                    "value": "3",
+                    "createRevision": 6,
+                    "modRevision": 6
+                  }
+                },
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "pref/d",
+                    "value": "4",
+                    "createRevision": 7,
+                    "modRevision": 7
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "pref0",
+          "startRevision": 0,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 7,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "pref/a",
+                "value": "1",
+                "createRevision": 6,
+                "modRevision": 6
+              }
+            },
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "pref/b",
+                "value": "2",
+                "createRevision": 6,
+                "modRevision": 6
+              }
+            },
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "pref/c",
+                "value": "3",
+                "createRevision": 6,
+                "modRevision": 6
+              }
+            },
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "pref/d",
+                "value": "4",
+                "createRevision": 7,
+                "modRevision": 7
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchProgressResume": {
+      "table": "conformance-core",
+      "key": "alpha",
+      "options": {
+        "progressNotify": true
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 10
+              }
+            },
+            {
+              "header": {
+                "revision": 12
+              },
+              "events": []
+            }
+          ],
+          "error": "UNAVAILABLE"
+        },
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 12
+              }
+            },
+            {
+              "header": {
+                "revision": 13
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "alpha",
+                    "value": "1",
+                    "createRevision": 13,
+                    "modRevision": 13
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "",
+          "startRevision": 0,
+          "prevKV": false,
+          "progressNotify": true,
+          "fragment": true,
+          "filters": []
+        },
+        {
+          "rangeEnd": "",
+          "startRevision": 13,
+          "prevKV": false,
+          "progressNotify": true,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 12,
+          "progressNotify": true,
+          "events": []
+        },
+        {
+          "revision": 13,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "alpha",
+                "value": "1",
+                "createRevision": 13,
+                "modRevision": 13
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchResumeAfterEvents": {
+      "table": "conformance-core",
+      "key": "a",
+      "options": {
+        "rangeEnd": "z",
+        "startRevision": 3
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 9
+              }
+            },
+            {
+              "header": {
+                "revision": 9
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "a",
+                    "value": "1",
+                    "createRevision": 3,
+                    "modRevision": 3
+                  }
+                },
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "b",
+                    "value": "1",
+                    "createRevision": 4,
+                    "modRevision": 4
+                  }
+                }
+              ]
+            },
+            {
+              "header": {
+                "revision": 9
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "a",
+                    "value": "2",
+                    "createRevision": 3,
+                    "modRevision": 5
+                  }
+                }
+              ],
+              "fragment": true
+            }
+          ],
+          "error": "UNAVAILABLE"
+        },
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 9
+              }
+            },
+            {
+              "header": {
+                "revision": 9
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "a",
+                    "value": "2",
+                    "createRevision": 3,
+                    "modRevision": 5
+                  }
+                },
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "b",
+                    "value": "2",
+                    "createRevision": 4,
+                    "modRevision": 5
+                  }
+                }
+              ]
+            },
+            {
+              "header": {
+                "revision": 9
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "c",
+                    "value": "1",
+                    "createRevision": 6,
+                    "modRevision": 6
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "z",
+          "startRevision": 3,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        },
+        {
+          "rangeEnd": "z",
+          "startRevision": 5,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 9,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "a",
+                "value": "1",
+                "createRevision": 3,
+                "modRevision": 3
+              }
+            },
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "b",
+                "value": "1",
+                "createRevision": 4,
+                "modRevision": 4
+              }
+            }
+          ]
+        },
+        {
+          "revision": 9,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "a",
+                "value": "2",
+                "createRevision": 3,
+                "modRevision": 5
+              }
+            },
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "b",
+                "value": "2",
+                "createRevision": 4,
+                "modRevision": 5
+              }
+            }
+          ]
+        },
+        {
+          "revision": 9,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "c",
+                "value": "1",
+                "createRevision": 6,
+                "modRevision": 6
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchResumeStartNow": {
+      "table": "conformance-core",
+      "key": "alpha",
+      "options": {},
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 20
+              }
+            }
+          ],
+          "error": "UNAVAILABLE"
+        },
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 22
+              }
+            },
+            {
+              "header": {
+                "revision": 22
+              },
+              "events": [
+                {
+                  "type": "PUT",
+                  "kv": {
+                    "key": "alpha",
+                    "value": "1",
+                    "createRevision": 21,
+                    "modRevision": 21
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "",
+          "startRevision": 0,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        },
+        {
+          "rangeEnd": "",
+          "startRevision": 21,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [
+        {
+          "revision": 22,
+          "progressNotify": false,
+          "events": [
+            {
+              "type": "PUT",
+              "kv": {
+                "key": "alpha",
+                "value": "1",
+                "createRevision": 21,
+                "modRevision": 21
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "watchCompacted": {
+      "table": "conformance-core",
+      "key": "alpha",
+      "options": {
+        "startRevision": 2
+      },
+      "streams": [
+        {
+          "responses": [
+            {
+              "created": true,
+              "header": {
+                "revision": 30
+              }
+            },
+            {
+              "header": {
+                "revision": 30
+              },
+              "canceled": true,
+              "compactRevision": 7,
+              "cancelReason": "required revision has been compacted"
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "",
+          "startRevision": 2,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [],
+      "expectedError": {
+        "type": "compacted",
+        "compactRevision": 7
+      }
+    },
+    "watchCreateCanceled": {
+      "table": "conformance-missing",
+      "key": "alpha",
+      "options": {},
+      "streams": [
+        {
+          "responses": [
+            {
+              "header": {
+                "revision": 0
+              },
+              "created": true,
+              "canceled": true,
+              "cancelReason": "table not found"
+            }
+          ]
+        }
+      ],
+      "expectedRequests": [
+        {
+          "rangeEnd": "",
+          "startRevision": 0,
+          "prevKV": false,
+          "progressNotify": false,
+          "fragment": true,
+          "filters": []
+        }
+      ],
+      "expectedResponses": [],
+      "expectedError": {
+        "type": "canceled",
+        "reason": "table not found"
+      }
     }
   }
 }

@@ -47,6 +47,24 @@ func main() {
 }
 ```
 
+### Watch
+
+`Watch` streams changes until the loop breaks, the context ends, or the watch fails. It resumes on another
+node after transient failures without skipping or repeating events.
+
+```go
+for resp, err := range c.Table("armada-test").Watch(ctx, "foo/", client.WithPrefix(), client.WithPrevKV()) {
+	if err != nil {
+		panic(err) // errors.Is(err, client.ErrCompacted) when the start revision is no longer available
+	}
+	for _, ev := range resp.Events {
+		fmt.Println(ev.Type, string(ev.Kv.Key), ev.Kv.ModRevision)
+	}
+}
+```
+
+Hooks implementing `client.HookWatch` see every watch, like `client.HookKVOpDo` does for KV calls.
+
 ## Local checks
 
 ```bash
