@@ -5,8 +5,8 @@ This directory contains plug-in support for external libraries to use with a `Cl
 
 <pre>
 <a href="./">plugin</a> — you are here
-├── <a href="./arprom">arprom</a> — plug-in Prometheus metrics
-├── <a href="./arotel">arotel</a> — plug-in OpenTelemetry tracing
+├── <a href="./arprom">arprom</a> — plug-in Prometheus metrics for KV calls and watches
+├── <a href="./arotel">arotel</a> — plug-in OpenTelemetry tracing for KV calls and watches (one span per watch)
 ├── <a href="./arlogrus">arlogrus</a> — plug-in sirupsen/logrus logging lib
 └── <a href="./arzap">arzap</a> — plug-in uber-go/zap logging lib
 </pre>
