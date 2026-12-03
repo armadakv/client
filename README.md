@@ -30,7 +30,7 @@ The Go and JVM SDKs have both been migrated into this monorepo under `go/` and `
 
 The canonical wire contract stays in `armadakv/armada`. This repository vendors a pinned copy of the protocol files under `api/proto/` so every SDK and conformance job uses the same contract snapshot.
 
-The pin is an Armada release tag (currently `v0.3.2`); the black-box conformance suites run against the image of the same release.
+The pin is an Armada release tag (currently `v0.5.0`); the black-box conformance suites run against the image of the same release.
 
 ## Common commands
 

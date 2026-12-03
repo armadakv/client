@@ -4,8 +4,8 @@
 
 - The authoritative wire contract lives in `armadakv/armada`.
 - This repository vendors a pinned copy of that contract.
-- The pin is an `armada` release tag (`ARMADA_REF` in `api/upstream.env`, currently `v0.3.2`), and the
-  black-box conformance suites default to the image of the same release (`ghcr.io/armadakv/armada:v0.3.2`).
+- The pin is an `armada` release tag (`ARMADA_REF` in `api/upstream.env`, currently `v0.5.0`), and the
+  black-box conformance suites default to the image of the same release (`ghcr.io/armadakv/armada:v0.5.0`).
 - SDK behavior must stay aligned with the vendored protocol snapshot and the conformance suite.
 - The protobuf wire package still includes legacy `regatta.v1` naming where the upstream Armada API keeps it for compatibility.
 
