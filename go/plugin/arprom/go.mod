@@ -3,7 +3,7 @@ module github.com/armadakv/client/go/plugin/arprom
 go 1.26.4
 
 require (
-	github.com/armadakv/client/go v0.1.0
+	github.com/armadakv/client/go v0.2.0
 	github.com/prometheus/client_golang v1.25.0
 	google.golang.org/grpc v1.85.0
 )
