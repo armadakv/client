@@ -20,6 +20,15 @@ func NewMetrics(opts ...Opt) *Metrics {
 	return &Metrics{cfg: newCfg(opts...)}
 }
 
+var (
+	_ client.HookNewClient    = (*Metrics)(nil)
+	_ client.HookClientClosed = (*Metrics)(nil)
+	_ client.HookHandleConn   = (*Metrics)(nil)
+	_ client.HookHandleRPC    = (*Metrics)(nil)
+	_ client.HookKVOpDo       = (*Metrics)(nil)
+	_ client.HookWatch        = (*Metrics)(nil)
+)
+
 type Metrics struct {
 	cfg
 
@@ -148,7 +157,7 @@ func (m *Metrics) OnNewClient(_ *client.Client) {
 	}, []string{"table"})
 }
 
-func (m *Metrics) OnClientClose(_ *client.Client) {
+func (m *Metrics) OnClientClosed(_ *client.Client) {
 	_ = m.cfg.reg.Unregister(m.connConnectsTotal)
 	_ = m.cfg.reg.Unregister(m.connDisconnectsTotal)
 	_ = m.cfg.reg.Unregister(m.connConnectActive)

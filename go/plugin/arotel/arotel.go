@@ -35,6 +35,11 @@ func NewTracing(opts ...Opt) *Tracing {
 	return t
 }
 
+var (
+	_ client.HookKVOpDo = (*Tracing)(nil)
+	_ client.HookWatch  = (*Tracing)(nil)
+)
+
 type Tracing struct {
 	tracerProvider trace.TracerProvider
 	tracer         trace.Tracer

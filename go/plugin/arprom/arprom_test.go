@@ -84,3 +84,21 @@ func TestOnWatchStopsWithCaller(t *testing.T) {
 		t.Fatalf("watch_active = %v after break, want 0", got)
 	}
 }
+
+func TestOnClientClosedUnregisters(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := NewMetrics(Registry(reg))
+	m.OnNewClient(nil)
+	m.watchActive.WithLabelValues("t").Inc()
+	m.OnClientClosed(nil)
+
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	if len(families) != 0 {
+		t.Fatalf("got %d metric families after close, want 0", len(families))
+	}
+	// A new client can register the metrics again.
+	m.OnNewClient(nil)
+}
