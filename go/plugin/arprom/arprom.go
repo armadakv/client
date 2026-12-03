@@ -1,9 +1,11 @@
 // Copyright JAMF Software, LLC
 
-package rprom
+package arprom
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	client "github.com/armadakv/client/go"
@@ -17,6 +19,15 @@ import (
 func NewMetrics(opts ...Opt) *Metrics {
 	return &Metrics{cfg: newCfg(opts...)}
 }
+
+var (
+	_ client.HookNewClient    = (*Metrics)(nil)
+	_ client.HookClientClosed = (*Metrics)(nil)
+	_ client.HookHandleConn   = (*Metrics)(nil)
+	_ client.HookHandleRPC    = (*Metrics)(nil)
+	_ client.HookKVOpDo       = (*Metrics)(nil)
+	_ client.HookWatch        = (*Metrics)(nil)
+)
 
 type Metrics struct {
 	cfg
@@ -34,6 +45,11 @@ type Metrics struct {
 	// Request
 	requestDuration *prometheus.HistogramVec
 	requestErrors   *prometheus.CounterVec
+
+	// Watch
+	watchActive *prometheus.GaugeVec
+	watchEvents *prometheus.CounterVec
+	watchErrors *prometheus.CounterVec
 }
 
 func (m *Metrics) OnNewClient(_ *client.Client) {
@@ -113,9 +129,35 @@ func (m *Metrics) OnNewClient(_ *client.Client) {
 		Name:        "request_errors_total",
 		Help:        "Total number of errors while executing KV operation",
 	}, []string{"table", "op"})
+
+	// Watch
+
+	m.watchActive = factory.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace:   namespace,
+		Subsystem:   subsystem,
+		ConstLabels: constLabels,
+		Name:        "watch_active",
+		Help:        "Number of watches being iterated",
+	}, []string{"table"})
+
+	m.watchEvents = factory.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   namespace,
+		Subsystem:   subsystem,
+		ConstLabels: constLabels,
+		Name:        "watch_events_total",
+		Help:        "Total number of watch events received",
+	}, []string{"table", "type"})
+
+	m.watchErrors = factory.NewCounterVec(prometheus.CounterOpts{
+		Namespace:   namespace,
+		Subsystem:   subsystem,
+		ConstLabels: constLabels,
+		Name:        "watch_errors_total",
+		Help:        "Total number of watches that ended with an error",
+	}, []string{"table"})
 }
 
-func (m *Metrics) OnClientClose(_ *client.Client) {
+func (m *Metrics) OnClientClosed(_ *client.Client) {
 	_ = m.cfg.reg.Unregister(m.connConnectsTotal)
 	_ = m.cfg.reg.Unregister(m.connDisconnectsTotal)
 	_ = m.cfg.reg.Unregister(m.connConnectActive)
@@ -123,6 +165,30 @@ func (m *Metrics) OnClientClose(_ *client.Client) {
 	_ = m.cfg.reg.Unregister(m.readBytesTotal)
 	_ = m.cfg.reg.Unregister(m.requestDuration)
 	_ = m.cfg.reg.Unregister(m.requestErrors)
+	_ = m.cfg.reg.Unregister(m.watchActive)
+	_ = m.cfg.reg.Unregister(m.watchEvents)
+	_ = m.cfg.reg.Unregister(m.watchErrors)
+}
+
+func (m *Metrics) OnWatch(ctx context.Context, table, key string, opts []client.OpOption, watch client.WatchDo) client.WatchIterator {
+	return func(yield func(*client.WatchResponse, error) bool) {
+		active := m.watchActive.WithLabelValues(table)
+		active.Inc()
+		defer active.Dec()
+		for resp, err := range watch(ctx, table, key, opts...) {
+			switch {
+			case err == nil:
+				for _, ev := range resp.Events {
+					m.watchEvents.WithLabelValues(table, strings.ToLower(ev.Type.String())).Inc()
+				}
+			case !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded):
+				m.watchErrors.WithLabelValues(table).Inc()
+			}
+			if !yield(resp, err) {
+				return
+			}
+		}
+	}
 }
 
 func (m *Metrics) OnHandleConn(_ context.Context, cs stats.ConnStats) {

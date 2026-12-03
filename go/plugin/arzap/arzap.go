@@ -1,6 +1,6 @@
 // Copyright JAMF Software, LLC
 
-package rzap
+package arzap
 
 import (
 	"go.uber.org/zap"

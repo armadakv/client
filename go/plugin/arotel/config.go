@@ -1,6 +1,6 @@
 // Copyright JAMF Software, LLC
 
-package rotel
+package arotel
 
 import (
 	"go.opentelemetry.io/otel/trace"

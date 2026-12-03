@@ -1,12 +1,12 @@
 // Copyright JAMF Software, LLC
 
-package rotel
+package arotel
 
 import (
 	"runtime/debug"
 )
 
-// version is the current release version of the rotel instrumentation.
+// version is the current release version of the arotel instrumentation.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
 	if ok {

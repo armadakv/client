@@ -1,4 +1,4 @@
-module github.com/armadakv/client/go/plugin/rlogrus
+module github.com/armadakv/client/go/plugin/arlogrus
 
 go 1.26.0
 

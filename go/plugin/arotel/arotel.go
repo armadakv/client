@@ -1,9 +1,10 @@
 // Copyright JAMF Software, LLC
 
-package rotel
+package arotel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 
@@ -15,7 +16,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const instrumentationName = "github.com/armadakv/client/go/plugin/rotel"
+const instrumentationName = "github.com/armadakv/client/go/plugin/arotel"
 
 // NewTracing returns a new Tracing that adds opentelemetry tracing to the client.
 func NewTracing(opts ...Opt) *Tracing {
@@ -33,6 +34,11 @@ func NewTracing(opts ...Opt) *Tracing {
 	)
 	return t
 }
+
+var (
+	_ client.HookKVOpDo = (*Tracing)(nil)
+	_ client.HookWatch  = (*Tracing)(nil)
+)
 
 type Tracing struct {
 	tracerProvider trace.TracerProvider
@@ -61,6 +67,47 @@ func (t *Tracing) OnKVCall(ctx context.Context, table string, op client.Op, fn c
 		span.SetStatus(codes.Error, err.Error())
 	}
 	return response, err
+}
+
+// OnWatch traces a watch as one span that ends when the caller stops iterating.
+func (t *Tracing) OnWatch(ctx context.Context, table, key string, opts []client.OpOption, watch client.WatchDo) client.WatchIterator {
+	return func(yield func(*client.WatchResponse, error) bool) {
+		ctx, span := t.tracer.Start(ctx, "armada/watch",
+			trace.WithSpanKind(trace.SpanKindClient),
+			trace.WithAttributes(
+				semconv.DBSystemKey.String("armada"),
+				semconv.DBName(table),
+				semconv.DBOperation("watch"),
+				semconv.DBStatement(fmt.Sprintf("Watch/Watch key: %s", t.formatKey([]byte(key)))),
+			),
+		)
+		var responses, events int
+		var revision uint64
+		defer func() {
+			span.SetAttributes(
+				attribute.Int("armada.watch.responses", responses),
+				attribute.Int("armada.watch.events", events),
+				attribute.Int64("armada.watch.revision", int64(revision)), //nolint:gosec
+			)
+			span.End()
+		}()
+		for resp, err := range watch(ctx, table, key, opts...) {
+			switch {
+			case err == nil:
+				responses++
+				events += len(resp.Events)
+				if resp.Header != nil {
+					revision = resp.Header.Revision
+				}
+			case !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded):
+				span.RecordError(err)
+				span.SetStatus(codes.Error, err.Error())
+			}
+			if !yield(resp, err) {
+				return
+			}
+		}
+	}
 }
 
 func (t *Tracing) opAttrs(attrs []attribute.KeyValue, op client.Op) (string, []attribute.KeyValue) {
