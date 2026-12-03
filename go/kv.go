@@ -155,6 +155,9 @@ type Table interface {
 
 	// Txn creates a transaction.
 	Txn(ctx context.Context) Txn
+
+	// Watch watches key in the table; see Watcher.Watch.
+	Watch(ctx context.Context, key string, opts ...OpOption) WatchIterator
 }
 
 type KV interface {
@@ -241,7 +244,8 @@ func (resp IteratorResponse) OpResponse() OpResponse {
 
 type hookedKV struct {
 	KV
-	hook HookKVOpDo
+	hook    HookKVOpDo
+	watcher Watcher
 }
 
 func (kv *hookedKV) Do(ctx context.Context, table string, op Op) (OpResponse, error) {
@@ -278,20 +282,22 @@ func (kv *hookedKV) Txn(ctx context.Context, table string) Txn {
 
 func (kv *hookedKV) Table(name string) Table {
 	return &table{
-		kv:    kv,
-		table: name,
+		kv:      kv,
+		watcher: kv.watcher,
+		table:   name,
 	}
 }
 
 type kv struct {
 	remote   armadapb.KVClient
 	callOpts []grpc.CallOption
+	watcher  Watcher
 }
 
 func newKV(c *Client) KV {
-	var k KV = &kv{remote: &retryKVClient{client: armadapb.NewKVClient(c.conn)}, callOpts: c.callOpts}
+	var k KV = &kv{remote: &retryKVClient{client: armadapb.NewKVClient(c.conn)}, callOpts: c.callOpts, watcher: c.Watcher}
 	for _, h := range getHooks[HookKVOpDo](c.cfg.Hooks) {
-		k = &hookedKV{KV: k, hook: h}
+		k = &hookedKV{KV: k, hook: h, watcher: c.Watcher}
 	}
 	return k
 }
@@ -326,8 +332,9 @@ func (kv *kv) Txn(ctx context.Context, table string) Txn {
 
 func (kv *kv) Table(name string) Table {
 	return &table{
-		kv:    kv,
-		table: name,
+		kv:      kv,
+		watcher: kv.watcher,
+		table:   name,
 	}
 }
 
@@ -440,8 +447,13 @@ func convKeyValues(in []*armadapb.KeyValue) (out []*KeyValue) {
 }
 
 type table struct {
-	kv    KV
-	table string
+	kv      KV
+	watcher Watcher
+	table   string
+}
+
+func (t *table) Watch(ctx context.Context, key string, opts ...OpOption) WatchIterator {
+	return t.watcher.Watch(ctx, t.table, key, opts...)
 }
 
 func (t *table) Put(ctx context.Context, key, val string, opts ...OpOption) (*PutResponse, error) {

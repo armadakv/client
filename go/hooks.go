@@ -74,6 +74,15 @@ type HookKVOpDo interface {
 	OnKVCall(context.Context, string, Op, KvDo) (OpResponse, error)
 }
 
+// WatchDo starts a watch; it is the next step for a HookWatch.
+type WatchDo func(ctx context.Context, table, key string, opts ...OpOption) WatchIterator
+
+// HookWatch is called for every Watch, including Table.Watch. The returned
+// iterator is what the caller ranges over, so a hook can observe or wrap it.
+type HookWatch interface {
+	OnWatch(ctx context.Context, table, key string, opts []OpOption, watch WatchDo) WatchIterator
+}
+
 // implementsAnyHook will check the incoming Hook for any Hook implementation.
 func implementsAnyHook(h Hook) bool {
 	switch h.(type) {
@@ -82,7 +91,8 @@ func implementsAnyHook(h Hook) bool {
 		HookClientClosed,
 		HookHandleRPC,
 		HookHandleConn,
-		HookKVOpDo:
+		HookKVOpDo,
+		HookWatch:
 		return true
 	}
 	return false

@@ -108,7 +108,24 @@ type watcher struct {
 	backoff  func(attempt uint) time.Duration
 }
 
+type hookedWatcher struct {
+	Watcher
+	hook HookWatch
+}
+
+func (w *hookedWatcher) Watch(ctx context.Context, table, key string, opts ...OpOption) WatchIterator {
+	return w.hook.OnWatch(ctx, table, key, opts, w.Watcher.Watch)
+}
+
 func newWatcher(c *Client) Watcher {
+	var w Watcher = newBaseWatcher(c)
+	for _, h := range getHooks[HookWatch](c.cfg.Hooks) {
+		w = &hookedWatcher{Watcher: w, hook: h}
+	}
+	return w
+}
+
+func newBaseWatcher(c *Client) *watcher {
 	return &watcher{
 		remote:   armadapb.NewWatchClient(c.conn),
 		callOpts: c.callOpts,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -70,6 +71,11 @@ func (f *fakeWatchServer) createRequests() []*armadapb.WatchCreateRequest {
 
 func newFakeWatchClient(t *testing.T, scripts ...watchScript) (*Client, *fakeWatchServer) {
 	t.Helper()
+	return newFakeWatchClientWith(t, nil, scripts...)
+}
+
+func newFakeWatchClientWith(t *testing.T, opts []Option, scripts ...watchScript) (*Client, *fakeWatchServer) {
+	t.Helper()
 	srv := grpc.NewServer()
 	fs := &fakeWatchServer{scripts: scripts, closed: make(chan struct{}, len(scripts)+1)}
 	armadapb.RegisterWatchServer(srv, fs)
@@ -77,15 +83,23 @@ func newFakeWatchClient(t *testing.T, scripts ...watchScript) (*Client, *fakeWat
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
 
-	c, err := NewFromURL("fake", WithDialOptions(
+	c, err := NewFromURL("fake", append([]Option{WithDialOptions(
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return l.Dial() }),
-	))
+	)}, opts...)...)
 	if err != nil {
 		t.Fatalf("failed to create client: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	c.Watcher.(*watcher).backoff = func(uint) time.Duration { return time.Millisecond }
+	w := c.Watcher
+	for {
+		hw, ok := w.(*hookedWatcher)
+		if !ok {
+			break
+		}
+		w = hw.Watcher
+	}
+	w.(*watcher).backoff = func(uint) time.Duration { return time.Millisecond }
 	return c, fs
 }
 
@@ -360,4 +374,68 @@ func TestWatchContextCancel(t *testing.T) {
 		t.Fatal("stream not closed after cancel")
 	}
 	assertEqual(t, len(fs.createRequests()), 1, "create request count")
+}
+
+func TestTableWatch(t *testing.T) {
+	c, fs := newFakeWatchClient(t, watchScript{responses: []*armadapb.WatchResponse{
+		wCreated(1), wEvents(2, false, wPut("a/1", 2)),
+	}})
+	resps, err := collectWatch(t, c.Table("t").Watch(context.Background(), "a/", WithPrefix()), 1)
+	if err != nil {
+		t.Fatalf("watch failed: %v", err)
+	}
+	assertInt64s(t, eventRevisions(resps), []int64{2}, "event revisions")
+	req := fs.createRequests()[0]
+	if string(req.GetTable()) != "t" || string(req.GetKey()) != "a/" || string(req.GetRangeEnd()) != "a0" {
+		t.Fatalf("unexpected create request: %v", req)
+	}
+}
+
+// recordingHook records Watch calls and counts the responses its caller receives.
+type recordingHook struct {
+	name  string
+	calls *[]string
+	seen  int
+}
+
+func (h *recordingHook) OnWatch(ctx context.Context, table, key string, opts []OpOption, watch WatchDo) WatchIterator {
+	*h.calls = append(*h.calls, h.name+":"+table+"/"+key)
+	return func(yield func(*WatchResponse, error) bool) {
+		for resp, err := range watch(ctx, table, key, opts...) {
+			if err == nil {
+				h.seen++
+			}
+			if !yield(resp, err) {
+				return
+			}
+		}
+	}
+}
+
+func TestWatchHooks(t *testing.T) {
+	var calls []string
+	inner := &recordingHook{name: "inner", calls: &calls}
+	outer := &recordingHook{name: "outer", calls: &calls}
+	c, fs := newFakeWatchClientWith(t, []Option{WithHooks(inner, outer)},
+		watchScript{responses: []*armadapb.WatchResponse{wCreated(1), wEvents(2, false, wPut("k", 2))}},
+		watchScript{responses: []*armadapb.WatchResponse{wCreated(2), wEvents(3, false, wPut("k", 3))}},
+	)
+
+	if _, err := collectWatch(t, c.Watch(context.Background(), "t", "k", WithRev(2)), 1); err != nil {
+		t.Fatalf("watch failed: %v", err)
+	}
+	if _, err := collectWatch(t, c.Table("u").Watch(context.Background(), "k", WithRev(3)), 1); err != nil {
+		t.Fatalf("table watch failed: %v", err)
+	}
+
+	want := []string{"outer:t/k", "inner:t/k", "outer:u/k", "inner:u/k"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("hook calls = %v, want %v", calls, want)
+	}
+	if inner.seen != 2 || outer.seen != 2 {
+		t.Fatalf("hooks saw %d and %d responses, want 2", inner.seen, outer.seen)
+	}
+	if got := len(fs.createRequests()); got != 2 {
+		t.Fatalf("got %d streams, want 2", got)
+	}
 }
