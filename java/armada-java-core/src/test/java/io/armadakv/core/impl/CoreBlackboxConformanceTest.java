@@ -15,6 +15,7 @@ import io.armadakv.core.api.op.Cmp;
 import io.armadakv.core.api.op.CmpTarget;
 import io.armadakv.core.api.op.Op;
 import io.armadakv.core.options.GetOption;
+import io.armadakv.core.options.OptionsUtil;
 import io.armadakv.core.options.WatchOption;
 import io.armadakv.test.Armada;
 import io.armadakv.test.ArmadaCluster;
@@ -202,6 +203,121 @@ class CoreBlackboxConformanceTest {
     }
 
     @Test
+    void txnInsertIfAbsentScenario() {
+        var scenario = fixture.scenarios().txnInsertIfAbsent();
+        createTable(scenario.table());
+        // Transactions are not retried, so wait until the freshly created table serves requests.
+        assertThat(waitForTableRead(scenario.table(), scenario.key()).kvs()).isEmpty();
+
+        Cmp absent = new Cmp(bytes(scenario.key()), Cmp.Op.EQUAL, CmpTarget.createRevision(0));
+        assertThat(txnHolds(scenario.table(), absent, put(scenario.key(), scenario.value()))).isTrue();
+        assertThat(txnHolds(scenario.table(), absent, put(scenario.key(), scenario.secondValue()))).isFalse();
+        assertValue(scenario.table(), scenario.key(), scenario.value());
+    }
+
+    @Test
+    void txnCompareAndSwapScenario() {
+        var scenario = fixture.scenarios().txnCompareAndSwap();
+        createTable(scenario.table());
+        client.getKVClient().put(bytes(scenario.table()), bytes(scenario.key()), bytes(scenario.seedValue()));
+        var read = client.getKVClient().get(bytes(scenario.table()), bytes(scenario.key()));
+        assertThat(read.kvs()).hasSize(1);
+        long revision = read.kvs().get(0).modRevision();
+        assertThat(revision).isPositive();
+
+        Cmp unchanged = new Cmp(bytes(scenario.key()), Cmp.Op.EQUAL, CmpTarget.modRevision(revision));
+        assertThat(txnHolds(scenario.table(), unchanged, put(scenario.key(), scenario.swapValue()))).isTrue();
+        assertThat(txnHolds(scenario.table(), unchanged, put(scenario.key(), scenario.staleValue()))).isFalse();
+        assertValue(scenario.table(), scenario.key(), scenario.swapValue());
+    }
+
+    @Test
+    void txnCreateRevisionExistsScenario() {
+        var scenario = fixture.scenarios().txnCreateRevisionExists();
+        createTable(scenario.table());
+        seedTable(scenario.table(), scenario.seed());
+
+        assertThat(txnHolds(scenario.table(), new Cmp(bytes(scenario.presentKey()), Cmp.Op.GREATER, CmpTarget.createRevision(0)))).isTrue();
+        assertThat(txnHolds(scenario.table(), new Cmp(bytes(scenario.missingKey()), Cmp.Op.GREATER, CmpTarget.createRevision(0)))).isFalse();
+    }
+
+    @Test
+    void txnRangeRevisionScenario() {
+        var scenario = fixture.scenarios().txnRangeRevision();
+        createTable(scenario.table());
+        seedTable(scenario.table(), scenario.seed());
+
+        long watermark = client.getKVClient()
+                .get(bytes(scenario.table()), bytes(scenario.prefix()), GetOption.builder().isPrefix(true).build())
+                .kvs().stream()
+                .mapToLong(kv -> kv.modRevision())
+                .max()
+                .orElseThrow();
+        ByteSequence prefix = bytes(scenario.prefix());
+        ByteSequence prefixEnd = OptionsUtil.prefixEndOf(prefix);
+        ByteSequence missing = bytes(scenario.missingPrefix());
+        ByteSequence missingEnd = OptionsUtil.prefixEndOf(missing);
+
+        assertThat(txnHolds(scenario.table(), new Cmp(prefix, prefixEnd, Cmp.Op.LESS, CmpTarget.modRevision(watermark + 1))))
+                .as("every key modified at or before the watermark").isTrue();
+        assertThat(txnHolds(scenario.table(), new Cmp(prefix, prefixEnd, Cmp.Op.LESS, CmpTarget.modRevision(watermark))))
+                .as("a key modified at the watermark").isFalse();
+        assertThat(txnHolds(scenario.table(), new Cmp(prefix, prefixEnd, Cmp.Op.GREATER, CmpTarget.createRevision(0))))
+                .as("every key exists").isTrue();
+        assertThat(txnHolds(scenario.table(), new Cmp(missing, missingEnd, Cmp.Op.EQUAL, CmpTarget.createRevision(0))))
+                .as("empty range compares as revision 0").isTrue();
+        assertThat(txnHolds(scenario.table(), new Cmp(missing, missingEnd, Cmp.Op.GREATER, CmpTarget.modRevision(0))))
+                .as("empty range is not modified").isFalse();
+    }
+
+    @Test
+    void txnExistsScenario() {
+        var scenario = fixture.scenarios().txnExists();
+        createTable(scenario.table());
+        seedTable(scenario.table(), scenario.seed());
+
+        ByteSequence prefix = bytes(scenario.prefix());
+        ByteSequence missing = bytes(scenario.missingPrefix());
+        assertThat(txnHolds(scenario.table(), Cmp.exists(bytes(scenario.key())))).as("existing key").isTrue();
+        assertThat(txnHolds(scenario.table(), Cmp.exists(bytes(scenario.missingKey())))).as("missing key").isFalse();
+        assertThat(txnHolds(scenario.table(), Cmp.exists(prefix, OptionsUtil.prefixEndOf(prefix)))).as("prefix with keys").isTrue();
+        assertThat(txnHolds(scenario.table(), Cmp.exists(missing, OptionsUtil.prefixEndOf(missing)))).as("prefix without keys").isFalse();
+    }
+
+    private boolean txnHolds(String table, Cmp cmp, Op... thenOps) {
+        return client.getKVClient().txn(bytes(table)).If(cmp).Then(thenOps).commit().succeeded();
+    }
+
+    private static Op put(String key, String value) {
+        return Op.put(bytes(key), bytes(value), io.armadakv.core.options.PutOption.DEFAULT);
+    }
+
+    private void assertValue(String table, String key, String value) {
+        var get = client.getKVClient().get(bytes(table), bytes(key));
+        assertThat(get.kvs()).hasSize(1);
+        assertThat(get.kvs().get(0).value().toString()).isEqualTo(value);
+    }
+
+    private io.armadakv.core.api.GetResponse waitForTableRead(String table, String key) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (true) {
+            try {
+                return client.getKVClient().get(bytes(table), bytes(key));
+            } catch (StatusRuntimeException e) {
+                if (e.getStatus().getCode() != Status.Code.UNAVAILABLE || System.nanoTime() > deadline) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interruptedException) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(interruptedException);
+                }
+            }
+        }
+    }
+
+    @Test
     void memberListScenario() {
         var scenario = fixture.scenarios().memberList();
         var response = client.getClusterClient().memberList();
@@ -345,6 +461,11 @@ class CoreBlackboxConformanceTest {
             BlackboxDeletePrefix deletePrefix,
             BlackboxTxnScenario txnSuccess,
             BlackboxTxnScenario txnFailure,
+            BlackboxTxnInsertIfAbsent txnInsertIfAbsent,
+            BlackboxTxnCompareAndSwap txnCompareAndSwap,
+            BlackboxTxnCreateRevisionExists txnCreateRevisionExists,
+            BlackboxTxnRangeRevision txnRangeRevision,
+            BlackboxTxnExists txnExists,
             BlackboxWatch watch,
             BlackboxMemberList memberList
     ) {
@@ -396,6 +517,22 @@ class CoreBlackboxConformanceTest {
             boolean expectedSucceeded,
             int expectedResponseCount
     ) {
+    }
+
+    record BlackboxTxnInsertIfAbsent(String table, String key, String value, String secondValue) {
+    }
+
+    record BlackboxTxnCompareAndSwap(String table, String key, String seedValue, String swapValue, String staleValue) {
+    }
+
+    record BlackboxTxnCreateRevisionExists(String table, List<BlackboxSeedKV> seed, String presentKey, String missingKey) {
+    }
+
+    record BlackboxTxnRangeRevision(String table, List<BlackboxSeedKV> seed, String prefix, String missingPrefix) {
+    }
+
+    record BlackboxTxnExists(String table, List<BlackboxSeedKV> seed, String key, String missingKey, String prefix,
+                             String missingPrefix) {
     }
 
     record BlackboxMemberList(int minMembers) {

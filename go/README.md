@@ -65,6 +65,38 @@ for resp, err := range c.Table("armada-test").Watch(ctx, "foo/", client.WithPref
 
 Hooks implementing `client.HookWatch` see every watch, like `client.HookKVOpDo` does for KV calls.
 
+### Transactions
+
+`Txn` applies the `Then` operations if every `If` comparison holds and the `Else` operations otherwise.
+Comparisons are built with `client.Value`, `client.CreateRevision` or `client.ModRevision` and completed with
+`client.Compare(cmp, op, operand)`, where `op` is `"="`, `"!="`, `">"` or `"<"`. The stored field is the left-hand
+side; a missing key has revision 0.
+
+```go
+table := c.Table("armada-test")
+
+// Insert only if the key does not exist.
+resp, err := table.Txn(ctx).
+	If(client.Compare(client.CreateRevision("foo"), "=", 0)).
+	Then(client.OpPut("foo", "bar")).
+	Commit()
+
+// Compare-and-swap: write only if the key has not changed since it was read.
+get, err := table.Get(ctx, "foo")
+resp, err = table.Txn(ctx).
+	If(client.Compare(client.ModRevision("foo"), "=", get.Kvs[0].ModRevision)).
+	Then(client.OpPut("foo", "baz")).
+	Commit()
+
+// Existence checks: client.Value without Compare holds if the key, or any key in the range, exists.
+resp, err = table.Txn(ctx).If(client.Value("foo")).Commit()
+resp, err = table.Txn(ctx).If(client.Value("foo/").WithPrefix()).Commit()
+```
+
+`WithRange(end)` and `WithPrefix()` make a comparison hold only if it holds for every live key in the range; an
+empty range compares revisions against 0, and value comparisons and existence checks on it fail.
+`resp.Succeeded` reports which branch ran.
+
 ## Local checks
 
 ```bash

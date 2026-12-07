@@ -31,6 +31,7 @@ type coreConformanceFixture struct {
 		DeleteRange       deleteScenario     `json:"deleteRange"`
 		TxnCompareAndOps  txnScenario        `json:"txnCompareAndOps"`
 		TxnFailureOps     txnScenario        `json:"txnFailureOps"`
+		TxnCompareTargets txnTargetsScenario `json:"txnCompareTargets"`
 		GetUnavailable    errorScenario      `json:"getUnavailableError"`
 		MemberList        memberListScenario `json:"memberList"`
 
@@ -272,6 +273,97 @@ type txnCompareScenario struct {
 	Key    string `json:"key"`
 	Value  string `json:"value"`
 	Result string `json:"result"`
+}
+
+// txnTargetsScenario lists compares built through the SDK and the wire Compare each must produce.
+// target is VALUE, CREATE, MOD, or EXISTS for the operand-less existence check.
+type txnTargetsScenario struct {
+	Table string              `json:"table"`
+	Cases []txnTargetCaseSpec `json:"cases"`
+}
+
+type txnTargetCaseSpec struct {
+	Name     string `json:"name"`
+	Key      string `json:"key"`
+	RangeEnd string `json:"rangeEnd"`
+	Prefix   bool   `json:"prefix"`
+	Target   string `json:"target"`
+	Result   string `json:"result"`
+	Value    string `json:"value"`
+	Revision int64  `json:"revision"`
+	Expected struct {
+		RangeEnd    string `json:"rangeEnd"`
+		Target      string `json:"target"`
+		Result      string `json:"result"`
+		TargetUnion string `json:"targetUnion"`
+		Value       string `json:"value"`
+		Revision    int64  `json:"revision"`
+	} `json:"expected"`
+}
+
+var conformanceCompareOperators = map[string]string{"EQUAL": "=", "NOT_EQUAL": "!=", "GREATER": ">", "LESS": "<"}
+
+func buildConformanceCmp(t *testing.T, c txnTargetCaseSpec) Cmp {
+	t.Helper()
+	var cmp Cmp
+	switch c.Target {
+	case "VALUE", "EXISTS":
+		cmp = Value(c.Key)
+	case "CREATE":
+		cmp = CreateRevision(c.Key)
+	case "MOD":
+		cmp = ModRevision(c.Key)
+	default:
+		t.Fatalf("unknown compare target %q", c.Target)
+	}
+	if c.Prefix {
+		cmp = cmp.WithPrefix()
+	} else if c.RangeEnd != "" {
+		cmp = cmp.WithRange(c.RangeEnd)
+	}
+	switch c.Target {
+	case "EXISTS":
+		return cmp
+	case "VALUE":
+		return Compare(cmp, conformanceCompareOperators[c.Result], c.Value)
+	default:
+		return Compare(cmp, conformanceCompareOperators[c.Result], c.Revision)
+	}
+}
+
+func assertConformanceCompare(t *testing.T, got *armadapb.Compare, c txnTargetCaseSpec) {
+	t.Helper()
+	want := c.Expected
+	assertEqual(t, string(got.Key), c.Key, "compare key")
+	assertEqual(t, string(got.RangeEnd), want.RangeEnd, "compare range end")
+	assertEqual(t, got.Target.String(), want.Target, "compare target")
+	assertEqual(t, got.Result.String(), want.Result, "compare result")
+	switch want.TargetUnion {
+	case "none":
+		if got.TargetUnion != nil {
+			t.Fatalf("expected no compare target union, got %T", got.TargetUnion)
+		}
+	case "value":
+		tu, ok := got.TargetUnion.(*armadapb.Compare_Value)
+		if !ok {
+			t.Fatalf("expected value target union, got %T", got.TargetUnion)
+		}
+		assertEqual(t, string(tu.Value), want.Value, "compare value")
+	case "createRevision":
+		tu, ok := got.TargetUnion.(*armadapb.Compare_CreateRevision)
+		if !ok {
+			t.Fatalf("expected create_revision target union, got %T", got.TargetUnion)
+		}
+		assertEqual(t, tu.CreateRevision, want.Revision, "compare create revision")
+	case "modRevision":
+		tu, ok := got.TargetUnion.(*armadapb.Compare_ModRevision)
+		if !ok {
+			t.Fatalf("expected mod_revision target union, got %T", got.TargetUnion)
+		}
+		assertEqual(t, tu.ModRevision, want.Revision, "compare mod revision")
+	default:
+		t.Fatalf("unknown expected target union %q", want.TargetUnion)
+	}
 }
 
 type txnOpScenario struct {
@@ -660,6 +752,31 @@ func TestCoreConformance(t *testing.T) {
 			t.Fatalf("unexpected txn failure response ordering")
 		}
 		assertEqual(t, resp.Responses[1].Delete().Deleted, scenario.Response.Responses[1].Deleted, "txn failure delete count")
+	})
+
+	t.Run("txn compare targets", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnCompareTargets
+		if len(scenario.Cases) == 0 {
+			t.Fatal("txnCompareTargets has no cases")
+		}
+		for _, c := range scenario.Cases {
+			t.Run(c.Name, func(t *testing.T) {
+				fake, stop := NewFake(FakeResponse{Response: (&TxnResponse{Succeeded: true}).OpResponse()})
+				defer stop()
+
+				client := fake.Client()
+				defer client.Close()
+
+				if _, err := client.Txn(context.Background(), scenario.Table).If(buildConformanceCmp(t, c)).Commit(); err != nil {
+					t.Fatalf("txn returned error: %v", err)
+				}
+
+				recorded := singleRecordedRequest(t, fake.RecordedRequests())
+				assertEqual(t, recorded.Table, scenario.Table, "txn table")
+				assertEqual(t, len(recorded.Request.cmps), 1, "compare count")
+				assertConformanceCompare(t, recorded.Request.cmps[0].Compare, c)
+			})
+		}
 	})
 
 	t.Run("get unavailable error", func(t *testing.T) {

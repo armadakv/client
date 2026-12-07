@@ -43,12 +43,50 @@ The suite is intentionally limited to the language-agnostic core client surface.
    - ends the watch with a compacted error carrying `compact_revision` when it is set on a
      cancellation, and otherwise with a canceled error carrying `cancel_reason`, including a
      canceled reply to the create request.
+7. `KV.Txn` compares map to one `Compare` each, with `key`, `range_end` and `result` set
+   and `target` matching the `target_union` the SDK sets:
+   - a value compare sets `target = VALUE` and `value`;
+   - a creation revision compare sets `target = CREATE` and `create_revision`, and a
+     modification revision compare sets `target = MOD` and `mod_revision`, including when
+     the revision is 0;
+   - an existence check sets `target = VALUE` and leaves `target_union` unset; it holds when
+     the key, or at least one live key in `[key, range_end)`, exists;
+   - range and prefix compares set `range_end` the same way `KV.Range` does.
+
+   The server compares the stored field (left) to the operand (right). A missing key has
+   creation and modification revision 0, so `CREATE = 0` is insert-if-absent, `CREATE > 0`
+   requires the key to exist, and `MOD = <mod_revision from a previous read>` is a
+   compare-and-swap that fails once the key has been written again. A range compare holds only
+   if it holds for every live key in the range; an empty range evaluates a revision compare once
+   against 0 and fails a value compare or existence check.
 
 Watch fixture scenarios script the fake server per stream: `streams[i].responses` are sent
 in order on the i-th stream, then the stream ends with the gRPC code in `streams[i].error`,
 or stays open until the client closes it when no error is given. `expectedRequests[i]` is the
 create request expected on the i-th stream, `expectedResponses` the responses the SDK
 delivers in order, and `expectedError` the error that ends the watch, if any.
+
+The `txnCompareTargets` fixture lists compares by `target` (`VALUE`, `CREATE`, `MOD`, or
+`EXISTS` for the existence check), `result`, operand (`value` or `revision`) and `rangeEnd` or
+`prefix`; `expected` is the `Compare` each SDK must send, with `targetUnion` naming the set
+`target_union` field (`none` when unset).
+
+## Black-box scenarios
+
+`conformance/fixtures/blackbox-core.json` drives the Go and JVM suites against a real Armada
+server (`make conformance-blackbox`). The transaction compare scenarios check, against the
+server's evaluation:
+
+- `txnInsertIfAbsent`: a put under `CREATE = 0` succeeds for a missing key, and the same
+  transaction then fails without overwriting the value;
+- `txnCompareAndSwap`: a put under `MOD = <mod_revision read before>` succeeds once, and a second
+  put under the now stale revision fails;
+- `txnCreateRevisionExists`: `CREATE > 0` holds for an existing key and not for a missing one;
+- `txnRangeRevision`: prefix compares hold only if every key matches (`MOD < watermark + 1` holds,
+  `MOD < watermark` does not, where the watermark is the highest mod revision under the prefix),
+  and an empty prefix compares as revision 0;
+- `txnExists`: the existence check holds for an existing key and a prefix with keys, and not for a
+  missing key or an empty prefix.
 
 ## Current fixture source
 

@@ -356,6 +356,120 @@
         ]
       }
     },
+    "txnCompareTargets": {
+      "table": "locks",
+      "cases": [
+        {
+          "name": "insertIfAbsent",
+          "key": "lock",
+          "target": "CREATE",
+          "result": "EQUAL",
+          "revision": 0,
+          "expected": {
+            "rangeEnd": "",
+            "target": "CREATE",
+            "result": "EQUAL",
+            "targetUnion": "createRevision",
+            "revision": 0
+          }
+        },
+        {
+          "name": "createRevisionExists",
+          "key": "lock",
+          "target": "CREATE",
+          "result": "GREATER",
+          "revision": 0,
+          "expected": {
+            "rangeEnd": "",
+            "target": "CREATE",
+            "result": "GREATER",
+            "targetUnion": "createRevision",
+            "revision": 0
+          }
+        },
+        {
+          "name": "compareAndSwapModRevision",
+          "key": "lock",
+          "target": "MOD",
+          "result": "EQUAL",
+          "revision": 41,
+          "expected": {
+            "rangeEnd": "",
+            "target": "MOD",
+            "result": "EQUAL",
+            "targetUnion": "modRevision",
+            "revision": 41
+          }
+        },
+        {
+          "name": "modRevisionRange",
+          "key": "a",
+          "rangeEnd": "c",
+          "target": "MOD",
+          "result": "LESS",
+          "revision": 10,
+          "expected": {
+            "rangeEnd": "c",
+            "target": "MOD",
+            "result": "LESS",
+            "targetUnion": "modRevision",
+            "revision": 10
+          }
+        },
+        {
+          "name": "createRevisionPrefix",
+          "key": "pref/",
+          "prefix": true,
+          "target": "CREATE",
+          "result": "NOT_EQUAL",
+          "revision": 5,
+          "expected": {
+            "rangeEnd": "pref0",
+            "target": "CREATE",
+            "result": "NOT_EQUAL",
+            "targetUnion": "createRevision",
+            "revision": 5
+          }
+        },
+        {
+          "name": "valueNotEqual",
+          "key": "lock",
+          "target": "VALUE",
+          "result": "NOT_EQUAL",
+          "value": "held",
+          "expected": {
+            "rangeEnd": "",
+            "target": "VALUE",
+            "result": "NOT_EQUAL",
+            "targetUnion": "value",
+            "value": "held"
+          }
+        },
+        {
+          "name": "existsKey",
+          "key": "lock",
+          "target": "EXISTS",
+          "expected": {
+            "rangeEnd": "",
+            "target": "VALUE",
+            "result": "EQUAL",
+            "targetUnion": "none"
+          }
+        },
+        {
+          "name": "existsPrefix",
+          "key": "pref/",
+          "prefix": true,
+          "target": "EXISTS",
+          "expected": {
+            "rangeEnd": "pref0",
+            "target": "VALUE",
+            "result": "EQUAL",
+            "targetUnion": "none"
+          }
+        }
+      ]
+    },
     "getUnavailableError": {
       "table": "conformance-core",
       "key": "alpha",

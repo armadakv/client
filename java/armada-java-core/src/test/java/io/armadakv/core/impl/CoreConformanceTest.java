@@ -35,6 +35,7 @@ import io.armadakv.core.api.op.Op;
 import io.armadakv.core.encoding.SnappyCodec;
 import io.armadakv.core.options.DeleteOption;
 import io.armadakv.core.options.GetOption;
+import io.armadakv.core.options.OptionsUtil;
 import io.armadakv.core.options.PutOption;
 import io.armadakv.core.options.WatchOption;
 import io.grpc.Codec;
@@ -433,6 +434,60 @@ class CoreConformanceTest {
     }
 
     @Test
+    void txnCompareTargetsScenario() {
+        var scenario = fixture.scenarios().txnCompareTargets();
+        assertThat(scenario.cases()).isNotEmpty();
+        var stub = new KVConformanceStub();
+        stub.txnResponse = armada.v1.TxnResponse.newBuilder().setSucceeded(true).build();
+        serviceRegistry.addService(stub);
+
+        for (TxnTargetCase c : scenario.cases()) {
+            kvClient.txn(bytes(scenario.table())).If(conformanceCmp(c)).commit();
+
+            assertThat(stub.lastTxnRequest.getTable().toStringUtf8()).as(c.name()).isEqualTo(scenario.table());
+            assertThat(stub.lastTxnRequest.getCompareList()).as(c.name()).hasSize(1);
+            Mvcc.Compare compare = stub.lastTxnRequest.getCompare(0);
+            var expected = c.expected();
+            assertThat(compare.getKey().toStringUtf8()).as(c.name() + " key").isEqualTo(c.key());
+            assertThat(compare.getRangeEnd().toStringUtf8()).as(c.name() + " range end").isEqualTo(expected.rangeEnd());
+            assertThat(compare.getTarget().name()).as(c.name() + " target").isEqualTo(expected.target());
+            assertThat(compare.getResult().name()).as(c.name() + " result").isEqualTo(expected.result());
+            switch (expected.targetUnion()) {
+                case "none" -> assertThat(compare.getTargetUnionCase()).as(c.name() + " target union")
+                        .isEqualTo(Mvcc.Compare.TargetUnionCase.TARGETUNION_NOT_SET);
+                case "value" -> {
+                    assertThat(compare.getTargetUnionCase()).as(c.name() + " target union").isEqualTo(Mvcc.Compare.TargetUnionCase.VALUE);
+                    assertThat(compare.getValue().toStringUtf8()).as(c.name() + " value").isEqualTo(expected.value());
+                }
+                case "createRevision" -> {
+                    assertThat(compare.getTargetUnionCase()).as(c.name() + " target union").isEqualTo(Mvcc.Compare.TargetUnionCase.CREATE_REVISION);
+                    assertThat(compare.getCreateRevision()).as(c.name() + " create revision").isEqualTo(expected.revision());
+                }
+                case "modRevision" -> {
+                    assertThat(compare.getTargetUnionCase()).as(c.name() + " target union").isEqualTo(Mvcc.Compare.TargetUnionCase.MOD_REVISION);
+                    assertThat(compare.getModRevision()).as(c.name() + " mod revision").isEqualTo(expected.revision());
+                }
+                default -> throw new IllegalArgumentException("unknown expected target union " + expected.targetUnion());
+            }
+        }
+    }
+
+    private static Cmp conformanceCmp(TxnTargetCase c) {
+        ByteSequence key = bytes(c.key());
+        ByteSequence rangeEnd = c.prefix() ? OptionsUtil.prefixEndOf(key) : c.rangeEnd() == null ? null : bytes(c.rangeEnd());
+        if ("EXISTS".equals(c.target())) {
+            return Cmp.exists(key, rangeEnd);
+        }
+        CmpTarget<?> target = switch (c.target()) {
+            case "VALUE" -> CmpTarget.value(bytes(c.value()));
+            case "CREATE" -> CmpTarget.createRevision(c.revision());
+            case "MOD" -> CmpTarget.modRevision(c.revision());
+            default -> throw new IllegalArgumentException("unknown compare target " + c.target());
+        };
+        return new Cmp(key, rangeEnd, Cmp.Op.valueOf(c.result()), target);
+    }
+
+    @Test
     void getUnavailableErrorScenario() {
         var scenario = fixture.scenarios().getUnavailableError();
         var stub = new KVConformanceStub();
@@ -792,6 +847,7 @@ class CoreConformanceTest {
             DeleteScenario deleteRange,
             TxnScenario txnCompareAndOps,
             TxnScenario txnFailureOps,
+            TxnTargetsScenario txnCompareTargets,
             ErrorScenario getUnavailableError,
             MemberListScenario memberList,
             WatchScenario watchOptions,
@@ -891,6 +947,17 @@ class CoreConformanceTest {
     }
 
     record TxnCompare(String key, String value, String result) {
+    }
+
+    record TxnTargetsScenario(String table, List<TxnTargetCase> cases) {
+    }
+
+    record TxnTargetCase(String name, String key, String rangeEnd, boolean prefix, String target, String result,
+                         String value, long revision, TxnTargetExpected expected) {
+    }
+
+    record TxnTargetExpected(String rangeEnd, String target, String result, String targetUnion, String value,
+                             long revision) {
     }
 
     record TxnOp(String type, String key, String value, boolean prevKV) {
