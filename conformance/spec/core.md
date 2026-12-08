@@ -35,9 +35,12 @@ The suite is intentionally limited to the language-agnostic core client surface.
    `min_create_revision` and `max_create_revision` filters as options; each bound is
    inclusive and 0 means unbounded. Readers use `min_mod_revision = watermark + 1` to
    fetch only keys changed since a previous read (live keys only; deletes are not
-   reported),
-   and every `KV.Range` response exposes `more`, set when the range holds more keys than
-   were returned (for example because of `limit`),
+   reported). Every `KV.Range` response exposes `more`, set when the range holds more keys
+   than were returned (for example because of `limit`). The server has no historical
+   reads: `KV.Range` always reads the latest revision, so an SDK must reject a read
+   revision (such as Go's `WithRev` on Get, Iterate or a transaction Get) instead of
+   silently ignoring it. An iterate stream ends at its first error; the SDK reports that
+   error once and reads no further,
 6. `Watch.Watch` maps key, range end, start revision, `prev_kv`, `progress_notify` and
    the `NOPUT`/`NODELETE` filters to one `WatchCreateRequest` per stream, always with
    `fragment` set. The SDK:
@@ -62,6 +65,8 @@ The suite is intentionally limited to the language-agnostic core client surface.
    - an existence check sets `target = VALUE` and leaves `target_union` unset; it holds when
      the key, or at least one live key in `[key, range_end)`, exists;
    - range and prefix compares set `range_end` the same way `KV.Range` does.
+8. `KV.DeleteRange` returns `deleted` only when the request sets `count` or `prev_kv`;
+   otherwise the server reports 0 even when keys were deleted.
 
    The server compares the stored field (left) to the operand (right). A missing key has
    creation and modification revision 0, so `CREATE = 0` is insert-if-absent, `CREATE > 0`
