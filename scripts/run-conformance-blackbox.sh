@@ -20,5 +20,7 @@ export ARMADA_IMAGE_PLATFORM="${ARMADA_IMAGE_PLATFORM:-linux/amd64}"
 
 (
   cd "${ROOT_DIR}/java"
-  ./gradlew :armada-java-core:test --tests 'io.armadakv.core.impl.CoreBlackboxConformanceTest'
+  ./gradlew :armada-java-core:test \
+    --tests 'io.armadakv.core.impl.CoreBlackboxConformanceTest' \
+    --tests 'io.armadakv.core.impl.CoreBlackboxTlsTest'
 )

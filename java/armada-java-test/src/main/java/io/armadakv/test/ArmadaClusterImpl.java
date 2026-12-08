@@ -10,6 +10,7 @@ import java.net.URI;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,6 +22,7 @@ public class ArmadaClusterImpl implements ArmadaCluster {
     private final List<ArmadaContainer> containers;
     private final String clusterName;
     private final List<String> endpoints;
+    private final ArmadaCertificateAuthority certificateAuthority;
 
     public ArmadaClusterImpl(
             String image,
@@ -34,6 +36,7 @@ public class ArmadaClusterImpl implements ArmadaCluster {
             String user) {
 
         this.clusterName = clusterName;
+        this.certificateAuthority = ssl ? ArmadaCertificateAuthority.generate() : null;
         this.endpoints = IntStream.range(1, nodes + 1)
                 .mapToObj(i -> "armada-" + i)
                 .collect(toList());
@@ -41,6 +44,7 @@ public class ArmadaClusterImpl implements ArmadaCluster {
                 .map(e -> new ArmadaContainer(image, e, endpoints)
                         .withClusterName(clusterName)
                         .withSsl(ssl)
+                        .withCertificateAuthority(certificateAuthority)
                         .withAdditionalArgs(additionalArgs)
                         .withNetwork(network)
                         .withShouldMountDataDirectory(shouldMountDataDirectory)
@@ -104,6 +108,11 @@ public class ArmadaClusterImpl implements ArmadaCluster {
     @Override
     public List<URI> peerEndpoints() {
         return containers.stream().map(ArmadaContainer::peerEndpoint).collect(toList());
+    }
+
+    @Override
+    public Optional<ArmadaCertificateAuthority> certificateAuthority() {
+        return Optional.ofNullable(certificateAuthority);
     }
 
     @Override
