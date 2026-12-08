@@ -173,12 +173,15 @@ public class ClientBuilder {
             channelBuilder.withOption(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) connectTimeout.toMillis());
         }
 
-        if (interceptors != null) {
-            channelBuilder.intercept(interceptors);
-        }
-
+        // gRPC runs interceptors in reverse order of registration. Registering the token interceptor
+        // first makes it run after the caller's, so it composes with any call credentials they set
+        // instead of being replaced by them.
         if (token != null) {
             channelBuilder.intercept(new TokenCallCredentials(token).interceptor());
+        }
+
+        if (interceptors != null) {
+            channelBuilder.intercept(interceptors);
         }
 
         var compressorRegistry = CompressorRegistry.newEmptyInstance();

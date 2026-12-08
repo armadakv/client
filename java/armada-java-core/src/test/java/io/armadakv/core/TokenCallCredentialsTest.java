@@ -9,6 +9,10 @@ import armada.v1.ListTablesResponse;
 import armada.v1.TablesGrpc;
 import io.grpc.Attributes;
 import io.grpc.CallCredentials;
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
+import io.grpc.ClientInterceptor;
 import io.grpc.ClientInterceptors;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
@@ -110,7 +114,29 @@ class TokenCallCredentialsTest {
         assertThat(headersOverTls(null).get(TokenCallCredentials.AUTHORIZATION)).isNull();
     }
 
-    private Metadata headersOverTls(String token) throws Exception {
+    @Test
+    void tokenComposesWithCredentialsSetByCallerInterceptor() throws Exception {
+        Metadata.Key<String> callerKey = Metadata.Key.of("x-caller", Metadata.ASCII_STRING_MARSHALLER);
+        CallCredentials callerCredentials = new CallCredentials() {
+            @Override
+            public void applyRequestMetadata(RequestInfo requestInfo, java.util.concurrent.Executor appExecutor, MetadataApplier applier) {
+                Metadata metadata = new Metadata();
+                metadata.put(callerKey, "yes");
+                applier.apply(metadata);
+            }
+        };
+        ClientInterceptor callerInterceptor = new ClientInterceptor() {
+            @Override
+            public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(MethodDescriptor<ReqT, RespT> method, CallOptions callOptions, Channel next) {
+                return next.newCall(method, callOptions.withCallCredentials(callerCredentials));
+            }
+        };
+        Metadata received = headersOverTls("secret", callerInterceptor);
+        assertThat(received.get(TokenCallCredentials.AUTHORIZATION)).isEqualTo("Bearer secret");
+        assertThat(received.get(callerKey)).isEqualTo("yes");
+    }
+
+    private Metadata headersOverTls(String token, ClientInterceptor... interceptors) throws Exception {
         Server server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
                 .sslContext(GrpcSslContexts.forServer(TlsTesting.loadCert("server1.pem"), TlsTesting.loadCert("server1.key")).build())
                 .addService(recordingTables())
@@ -120,12 +146,15 @@ class TokenCallCredentialsTest {
 
         // The test certificate is not issued for 127.0.0.1, so skip verification.
         SSLFactory sslFactory = SSLFactory.builder().withUnsafeTrustMaterial().withUnsafeHostnameVerifier().build();
-        try (Client client = Client.builder()
+        ClientBuilder builder = Client.builder()
                 .target("https://127.0.0.1:" + server.getPort())
                 .negotiationType(NegotiationType.TLS)
                 .sslFactory(sslFactory)
-                .token(token)
-                .build()) {
+                .token(token);
+        if (interceptors.length > 0) {
+            builder.interceptor(interceptors[0], java.util.Arrays.copyOfRange(interceptors, 1, interceptors.length));
+        }
+        try (Client client = builder.build()) {
             client.getTablesClient().listTables();
         }
         assertThat(headers).hasSize(1);
