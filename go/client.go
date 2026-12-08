@@ -29,6 +29,9 @@ var (
 	ErrOldCluster           = errors.New("armadaclient: old cluster version")
 	// ErrTokenRequiresTLS is returned when a token is configured but the connection would not use TLS.
 	ErrTokenRequiresTLS = errors.New("armadaclient: refusing to send the token over an insecure connection; use an https:// endpoint or configure TLS")
+	// ErrReadRevisionUnsupported is returned by Get, Iterate and transactions whose Get
+	// operations set WithRev: the server only reads the latest revision.
+	ErrReadRevisionUnsupported = errors.New("armadaclient: WithRev is only supported by Watch")
 )
 
 var Version = "unknown"

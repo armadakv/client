@@ -37,7 +37,7 @@ type Op struct {
 	minCreateRev int64
 	maxCreateRev int64
 
-	// for range, watch
+	// for watch; reads reject a nonzero rev, see checkReadRev
 	rev int64
 
 	// for watch, put, delete
@@ -84,7 +84,7 @@ func (op *Op) WithKeyBytes(key []byte) { op.key = key }
 // RangeBytes returns the byte slice holding with the Op's range end, if any.
 func (op *Op) RangeBytes() []byte { return op.end }
 
-// Rev returns the requested revision, if any.
+// Rev returns the revision set with WithRev, if any.
 func (op *Op) Rev() int64 { return op.rev }
 
 // IsPut returns true if the operation is a Put.
@@ -149,6 +149,27 @@ func (op *Op) toRangeRequest(table string) *armadapb.RangeRequest {
 		Linearizable:      !op.serializable,
 	}
 	return r
+}
+
+// checkReadRev rejects a read revision: the server only reads the latest
+// revision, so a Get, Iterate or transaction Get with WithRev would otherwise
+// silently return the latest data.
+func (op *Op) checkReadRev() error {
+	switch op.t {
+	case tRange, tIterateRange:
+		if op.rev != 0 {
+			return ErrReadRevisionUnsupported
+		}
+	case tTxn:
+		for _, ops := range [][]Op{op.thenOps, op.elseOps} {
+			for i := range ops {
+				if err := ops[i].checkReadRev(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (op *Op) toWatchCreateRequest(table string) *armadapb.WatchCreateRequest {
@@ -351,8 +372,11 @@ type OpOption func(*Op)
 // If WithLimit is given a 0 limit, it is treated as no limit.
 func WithLimit(n int64) OpOption { return func(op *Op) { op.limit = n } }
 
-// WithRev specifies the store revision for 'Get' request.
-// Or the start revision of 'Watch' request.
+// WithRev specifies the start revision of a 'Watch' request: the watch replays
+// changes from rev onwards. It is only supported by Watch; the server has no
+// historical reads, so 'Get', 'Iterate' and transaction 'Get' operations with a
+// nonzero rev fail with ErrReadRevisionUnsupported instead of reading the
+// latest revision.
 func WithRev(rev int64) OpOption { return func(op *Op) { op.rev = rev } }
 
 // GetPrefixRangeEnd gets the range end of the prefix.
@@ -482,7 +506,9 @@ func WithProgressNotify() OpOption {
 	return func(op *Op) { op.progressNotify = true }
 }
 
-// WithCount makes the 'Delete' request return also count of deleted key-value pairs.
+// WithCount makes the 'Delete' request return the number of deleted key-value pairs
+// in DeleteResponse.Deleted. Without WithCount or WithPrevKV the server does not
+// count the deleted keys and Deleted is 0 even when keys were deleted.
 func WithCount() OpOption {
 	return func(op *Op) { op.count = true }
 }
