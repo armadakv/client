@@ -252,14 +252,32 @@ func (c *Client) dial(creds grpccredentials.TransportCredentials, dopts ...grpc.
 		return nil, err
 	}
 	if c.cfg.InitialConnectionTimeout > 0 {
-		var cancel context.CancelFunc
 		dctx, cancel := context.WithTimeout(c.ctx, c.cfg.InitialConnectionTimeout)
 		defer cancel()
-		if !conn.WaitForStateChange(dctx, connectivity.Ready) {
-			return nil, fmt.Errorf("cannot obtain ready connection in %s: %w", c.cfg.InitialConnectionTimeout, dctx.Err())
+		if state, err := waitForReady(dctx, conn); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("armadaclient: connection did not become ready within %s (last state: %s): %w", c.cfg.InitialConnectionTimeout, state, err)
 		}
 	}
 	return conn, nil
+}
+
+// waitForReady connects conn and blocks until it is Ready or ctx is done. It returns the
+// last observed state and, if the connection did not become ready, ctx's error.
+func waitForReady(ctx context.Context, conn *grpc.ClientConn) (connectivity.State, error) {
+	conn.Connect()
+	for {
+		state := conn.GetState()
+		switch state {
+		case connectivity.Ready:
+			return state, nil
+		case connectivity.Idle:
+			conn.Connect()
+		}
+		if !conn.WaitForStateChange(ctx, state) {
+			return conn.GetState(), ctx.Err()
+		}
+	}
 }
 
 func authority(endpoint string) string {
@@ -296,6 +314,17 @@ func (c *Client) credentialsForEndpoint(ep string) grpccredentials.TransportCred
 func newClient(cfg *config) (*Client, error) {
 	if len(cfg.Endpoints) == 0 {
 		return nil, ErrNoAvailableEndpoints
+	}
+	if cfg.secure != nil {
+		lg := cfg.Logger
+		if lg == nil {
+			lg = defaultLogger
+		}
+		tlsCfg, err := newTLSConfig(cfg.secure, lg)
+		if err != nil {
+			return nil, fmt.Errorf("armadaclient: invalid secure config: %w", err)
+		}
+		cfg.TLS = tlsCfg
 	}
 	var creds grpccredentials.TransportCredentials
 	if cfg.TLS != nil {
@@ -458,18 +487,21 @@ func (c *Client) checkVersion() (err error) {
 // ActiveConnection returns the current in-use connection.
 func (c *Client) ActiveConnection() *grpc.ClientConn { return c.conn }
 
+// toErr turns a DeadlineExceeded or Canceled status caused by ctx into an error that wraps
+// ctx.Err(), so errors.Is(err, context.DeadlineExceeded) and errors.Is(err, context.Canceled)
+// hold, while keeping gRPC's message (e.g. the last connection error) in the error text.
 func toErr(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	if ev, ok := status.FromError(err); ok {
-		code := ev.Code()
-		switch code {
-		case codes.DeadlineExceeded:
-			fallthrough
-		case codes.Canceled:
-			if ctx.Err() != nil {
-				err = ctx.Err()
+		switch ev.Code() {
+		case codes.DeadlineExceeded, codes.Canceled:
+			if cerr := ctx.Err(); cerr != nil {
+				if msg := ev.Message(); msg != "" && msg != cerr.Error() {
+					return fmt.Errorf("%w: %s", cerr, msg)
+				}
+				return cerr
 			}
 		}
 	}
