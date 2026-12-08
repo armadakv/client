@@ -3,7 +3,7 @@ module github.com/armadakv/client/go/plugin/arotel
 go 1.26.4
 
 require (
-	github.com/armadakv/client/go v0.2.0
+	github.com/armadakv/client/go v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
