@@ -71,6 +71,17 @@ The `txnCompareTargets` fixture lists compares by `target` (`VALUE`, `CREATE`, `
 `prefix`; `expected` is the `Compare` each SDK must send, with `targetUnion` naming the set
 `target_union` field (`none` when unset).
 
+## Authentication
+
+An Armada server started with `--tables.token=<token>` requires gRPC metadata
+`authorization: Bearer <token>` on every `regatta.v1.Tables` call (`Create`, `Delete`, `List`) and
+answers `UNAUTHENTICATED` otherwise; the KV, Watch and Cluster services do not check it. Each SDK
+takes an optional token (Go: `client.WithToken`) and then:
+
+- sends `authorization: Bearer <token>` with every RPC, and nothing when no or an empty token is set;
+- sends the token only over TLS, like `arctl --token`: creating a client whose connection would be
+  plaintext fails (Go: `ErrTokenRequiresTLS` from `New`), and a call over a connection that is not secure fails without sending the token.
+
 ## Black-box scenarios
 
 `conformance/fixtures/blackbox-core.json` drives the Go and JVM suites against a real Armada
@@ -87,6 +98,9 @@ server's evaluation:
   and an empty prefix compares as revision 0;
 - `txnExists`: the existence check holds for an existing key and a prefix with keys, and not for a
   missing key or an empty prefix.
+- `tablesToken`: against a second server with a TLS API and `--tables.token=<token>`, a client with
+  the token creates and lists tables, a client without it or with a wrong one gets `UNAUTHENTICATED`
+  from `ListTables`, and KV calls work without a token.
 
 ## Current fixture source
 

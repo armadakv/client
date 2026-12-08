@@ -11,16 +11,25 @@ import (
 	grpccredentials "google.golang.org/grpc/credentials"
 )
 
+// TokenFieldNameGRPC is the metadata key once used for the auth token.
+//
+// Deprecated: Armada reads the token from AuthorizationMetadataKey as "Bearer <token>"; this key is not sent.
 const TokenFieldNameGRPC = "token"
+
+// AuthorizationMetadataKey is the gRPC metadata key carrying the auth token as "Bearer <token>".
+const AuthorizationMetadataKey = "authorization"
 
 // Config defines gRPC credential configuration.
 type Config struct {
 	TLSConfig *tls.Config
+	// Token is sent as "authorization: Bearer <token>" with every RPC once set. Empty sends nothing.
+	Token string
 }
 
 // Bundle defines gRPC credential interface.
 type Bundle interface {
 	grpccredentials.Bundle
+	// UpdateAuthToken replaces the token sent by PerRPCCredentials.
 	UpdateAuthToken(token string)
 }
 
@@ -28,7 +37,7 @@ type Bundle interface {
 func NewBundle(cfg Config) Bundle {
 	return &bundle{
 		tc: newTransportCredential(cfg.TLSConfig),
-		rc: newPerRPCCredential(),
+		rc: &perRPCCredential{authToken: cfg.Token},
 	}
 }
 
@@ -91,9 +100,8 @@ type perRPCCredential struct {
 	authTokenMu sync.RWMutex
 }
 
-func newPerRPCCredential() *perRPCCredential { return &perRPCCredential{} }
-
-func (rc *perRPCCredential) RequireTransportSecurity() bool { return false }
+// RequireTransportSecurity is true: gRPC refuses to send the token over a plaintext connection.
+func (rc *perRPCCredential) RequireTransportSecurity() bool { return true }
 
 func (rc *perRPCCredential) GetRequestMetadata(ctx context.Context, s ...string) (map[string]string, error) {
 	rc.authTokenMu.RLock()
@@ -102,7 +110,7 @@ func (rc *perRPCCredential) GetRequestMetadata(ctx context.Context, s ...string)
 	if authToken == "" {
 		return nil, nil
 	}
-	return map[string]string{TokenFieldNameGRPC: authToken}, nil
+	return map[string]string{AuthorizationMetadataKey: "Bearer " + authToken}, nil
 }
 
 func (b *bundle) UpdateAuthToken(token string) {

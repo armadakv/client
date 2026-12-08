@@ -47,6 +47,25 @@ func main() {
 }
 ```
 
+### Tables API token
+
+An Armada server started with `--tables.token=<token>` requires the token for the Tables API (`CreateTable`,
+`DeleteTable`, `ListTables`). `client.WithToken` sends it as `authorization: Bearer <token>` metadata with every
+RPC; the KV, Watch and Cluster APIs ignore it.
+
+```go
+c, err := client.New(
+	client.WithEndpoints("https://armada.example.com:8443"),
+	client.WithSecureConfig(&client.SecureConfig{Cacert: "/etc/armada/ca.pem"}),
+	client.WithToken(os.Getenv("ARMADA_TABLES_TOKEN")),
+)
+```
+
+Like `arctl --token`, the token is only sent over TLS. `New` fails with `client.ErrTokenRequiresTLS` when the
+connection would be plaintext: an `http://` endpoint, or an endpoint without a scheme and without
+`WithSecureConfig`. Configure TLS through `WithSecureConfig`; a plaintext transport passed with `WithDialOptions` makes
+gRPC itself refuse to send the token.
+
 ### Watch
 
 `Watch` streams changes until the loop breaks, the context ends, or the watch fails. It resumes on another

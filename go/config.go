@@ -46,6 +46,9 @@ type config struct {
 	// TLS holds the client secure credentials, if any.
 	TLS *tls.Config
 
+	// Token is sent as "authorization: Bearer <token>" with every RPC, if set.
+	Token string
+
 	// DialOptions is a list of dial options for the grpc client (e.g., for interceptors).
 	// For example, pass "grpc.WithBlock()" to block until the underlying connection is up.
 	// Without this, Dial returns immediately and connecting the server happens in background.
@@ -207,6 +210,18 @@ func WithHooks(hooks ...Hook) Option {
 func WithSecureConfig(sc *SecureConfig) Option {
 	return func(config *config) {
 		config.TLS = newTLSConfig(sc, config.Logger)
+	}
+}
+
+// WithToken sets the token sent as "authorization: Bearer <token>" metadata with every RPC. An Armada server
+// started with "--tables.token" requires it for the Tables API (CreateTable, DeleteTable, ListTables); other
+// APIs ignore it.
+//
+// The token is only sent over TLS: New fails with ErrTokenRequiresTLS when the connection would be plaintext,
+// for an http:// endpoint or a scheme-less endpoint without WithSecureConfig. An empty token sends nothing.
+func WithToken(token string) Option {
+	return func(config *config) {
+		config.Token = token
 	}
 }
 

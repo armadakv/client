@@ -146,6 +146,10 @@
     },
     "memberList": {
       "minMembers": 1
+    },
+    "tablesToken": {
+      "token": "bb-tables-secret",
+      "table": "bb-tables-token"
     }
   }
 }
