@@ -1,0 +1,28 @@
+name: Notify site
+
+# Rebuild the armadakv/site docs and ecosystem pages after a release, so they show the new version.
+# Triggered by the Release workflow finishing: a release created with GITHUB_TOKEN does not start
+# other workflows, and this also waits until every release artifact is published.
+on:
+  workflow_run:
+    workflows:
+      - Release
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  trigger-build:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger the site build
+        env:
+          NETLIFY_BUILD_HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          if [ -z "${NETLIFY_BUILD_HOOK}" ]; then
+            echo "::warning::NETLIFY_BUILD_HOOK is not set; skipping the site rebuild"
+            exit 0
+          fi
+          curl -fsS -X POST "${NETLIFY_BUILD_HOOK}"
