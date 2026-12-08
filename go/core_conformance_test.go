@@ -256,6 +256,7 @@ type rangeResponse struct {
 	Header responseHeader `json:"header"`
 	KVs    []kvPair       `json:"kvs"`
 	Count  int64          `json:"count"`
+	More   bool           `json:"more"`
 }
 
 type putResponse struct {
@@ -441,6 +442,7 @@ func TestCoreConformance(t *testing.T) {
 			Header: &ResponseHeader{Revision: scenario.Response.Header.Revision},
 			Kvs:    fixtureKVs(scenario.Response.KVs),
 			Count:  scenario.Response.Count,
+			More:   scenario.Response.More,
 		}).OpResponse()})
 		defer stop()
 
@@ -466,6 +468,7 @@ func TestCoreConformance(t *testing.T) {
 		assertEqual(t, !recorded.Request.IsSerializable(), scenario.ExpectedRequest.Linearizable, "linearizable")
 		assertEqual(t, recorded.Request.IsKeysOnly(), scenario.ExpectedRequest.KeysOnly, "keysOnly")
 		assertEqual(t, resp.Count, scenario.Response.Count, "response count")
+		assertEqual(t, resp.More, scenario.Response.More, "response more")
 	})
 
 	t.Run("get count only range", func(t *testing.T) {
