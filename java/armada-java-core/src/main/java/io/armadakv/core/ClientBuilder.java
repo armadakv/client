@@ -141,9 +141,10 @@ public class ClientBuilder {
     public Client build() throws SSLException {
         Preconditions.checkState(target != null, "please configure Armada server endpoints before build.");
 
-        NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(target);
+        String normalizedTarget = normalizeScheme(target);
+        NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(normalizedTarget);
 
-        NegotiationType effectiveNegotiationType = resolveNegotiationType(target, negotiationType);
+        NegotiationType effectiveNegotiationType = resolveNegotiationType(normalizedTarget, negotiationType);
         channelBuilder.negotiationType(effectiveNegotiationType);
 
         if (effectiveNegotiationType == NegotiationType.TLS && sslFactory != null) {
@@ -176,6 +177,18 @@ public class ClientBuilder {
      * Resolve the negotiation type for the target: an explicit type wins, otherwise an {@code http://} target is
      * plaintext and every other target negotiates TLS (the gRPC default).
      */
+    /**
+     * Lower-cases the scheme of a {@code scheme://...} target. URI schemes are case-insensitive, but the
+     * name resolvers match them exactly, so {@code HTTP://host:port} would otherwise fail to resolve.
+     */
+    static String normalizeScheme(String target) {
+        int separator = target.indexOf("://");
+        if (separator <= 0) {
+            return target;
+        }
+        return target.substring(0, separator).toLowerCase(java.util.Locale.ROOT) + target.substring(separator);
+    }
+
     static NegotiationType resolveNegotiationType(String target, NegotiationType explicit) {
         if (explicit != null) {
             return explicit;
