@@ -154,6 +154,7 @@ class CoreConformanceTest {
         stub.rangeResponse = RangeResponse.newBuilder()
                 .setHeader(header(scenario.response().header().revision()))
                 .setCount(scenario.response().count())
+                .setMore(scenario.response().more())
                 .build();
         serviceRegistry.addService(stub);
 
@@ -173,6 +174,7 @@ class CoreConformanceTest {
         assertThat(stub.lastRangeRequest.getLinearizable()).isEqualTo(scenario.expectedRequest().linearizable());
         assertThat(stub.lastRangeRequest.getKeysOnly()).isEqualTo(scenario.expectedRequest().keysOnly());
         assertThat(response.count()).isEqualTo(scenario.response().count());
+        assertThat(response.more()).isEqualTo(scenario.response().more());
     }
 
     @Test
@@ -218,6 +220,20 @@ class CoreConformanceTest {
         assertThat(stub.lastRangeRequest.getLinearizable()).isEqualTo(scenario.expectedRequest().linearizable());
         assertRevisionFilters(stub.lastRangeRequest, scenario.expectedRequest());
         assertThat(response.count()).isEqualTo(scenario.response().count());
+    }
+
+    @Test
+    void getAndIterateMapMoreFlag() {
+        var stub = new KVConformanceStub();
+        stub.rangeResponse = RangeResponse.newBuilder().setHeader(header(3)).setCount(5).setMore(true).build();
+        stub.iterateResponses = List.of(
+                RangeResponse.newBuilder().setHeader(header(3)).setCount(5).setMore(true).build(),
+                RangeResponse.newBuilder().setHeader(header(3)).setCount(5).build());
+        serviceRegistry.addService(stub);
+
+        assertThat(kvClient.get(bytes("table"), bytes("key"), GetOption.builder().withLimit(1).build()).more()).isTrue();
+        assertThat(kvClient.iterate(bytes("table"), bytes("key")).map(GetResponse::more).toList())
+                .containsExactly(true, false);
     }
 
     @Test
@@ -937,7 +953,7 @@ class CoreConformanceTest {
     record KvPair(String key, String value) {
     }
 
-    record RangeResponseFixture(HeaderFixture header, List<KvPair> kvs, long count) {
+    record RangeResponseFixture(HeaderFixture header, List<KvPair> kvs, long count, boolean more) {
     }
 
     record PutResponseFixture(HeaderFixture header, KvPair prevKv) {

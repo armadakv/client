@@ -36,6 +36,8 @@ The suite is intentionally limited to the language-agnostic core client surface.
    inclusive and 0 means unbounded. Readers use `min_mod_revision = watermark + 1` to
    fetch only keys changed since a previous read (live keys only; deletes are not
    reported),
+   and every `KV.Range` response exposes `more`, set when the range holds more keys than
+   were returned (for example because of `limit`),
 6. `Watch.Watch` maps key, range end, start revision, `prev_kv`, `progress_notify` and
    the `NOPUT`/`NODELETE` filters to one `WatchCreateRequest` per stream, always with
    `fragment` set. The SDK:

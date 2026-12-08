@@ -111,6 +111,23 @@ class CoreBlackboxConformanceTest {
     }
 
     @Test
+    void limitedGetReportsMore() {
+        var scenario = fixture.scenarios().iteratePrefix();
+        String table = scenario.table() + "-more";
+        createTable(table);
+        seedTable(table, scenario.seed());
+
+        var limited = client.getKVClient().get(bytes(table), bytes(scenario.prefix()),
+                GetOption.builder().isPrefix(true).withLimit(1).build());
+        assertThat(limited.kvs()).hasSize(1);
+        assertThat(limited.more()).isTrue();
+
+        var all = client.getKVClient().get(bytes(table), bytes(scenario.prefix()), GetOption.builder().isPrefix(true).build());
+        assertThat(all.kvs()).hasSize(scenario.expectedKeys().size());
+        assertThat(all.more()).isFalse();
+    }
+
+    @Test
     void tableLifecycleScenario() {
         var scenario = fixture.scenarios().tableLifecycle();
         client.getTablesClient().createTable(scenario.table());

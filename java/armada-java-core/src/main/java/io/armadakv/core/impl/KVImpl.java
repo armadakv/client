@@ -82,7 +82,7 @@ public class KVImpl extends Impl implements KV {
                 () -> stub.withDeadlineAfter(option.getTimeout(), option.getTimeoutUnit()).range(request),
                 get -> {
                     var kvs = get.getKvsList().stream().map(KeyValues::from).toList();
-                    return new GetResponse(new Response.HeaderImpl(get.getHeader()), kvs, get.getCount());
+                    return new GetResponse(new Response.HeaderImpl(get.getHeader()), kvs, get.getCount(), get.getMore());
                 },
                 option.isSerializable() ? RETRY_ALWAYS : RETRY_TRANSIENT
         );
@@ -119,7 +119,8 @@ public class KVImpl extends Impl implements KV {
                         .map(get -> new GetResponse(
                                 new Response.HeaderImpl(get.getHeader()),
                                 get.getKvsList().stream().map(KeyValues::from).toList(),
-                                get.getCount()
+                                get.getCount(),
+                                get.getMore()
                         )),
                 option.isSerializable() ? RETRY_ALWAYS : RETRY_TRANSIENT
         );
