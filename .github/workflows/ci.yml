@@ -54,3 +54,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
       - name: Test Java SDK
         run: make check-java
+        env:
+          # Also run the Java black-box conformance suites against a real Armada container.
+          ARMADA_BLACKBOX: "1"

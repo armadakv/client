@@ -53,8 +53,8 @@ class CoreBlackboxConformanceTest {
 
     @BeforeAll
     void setUp() throws IOException, SSLException {
-        //Assumptions.assumeTrue("1".equals(System.getenv("ARMADA_BLACKBOX")), "black-box conformance disabled");
-        //Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker unavailable");
+        Assumptions.assumeTrue("1".equals(System.getenv("ARMADA_BLACKBOX")), "black-box conformance disabled");
+        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker unavailable");
 
         fixture = BlackboxFixture.load();
         String image = System.getenv("ARMADA_IMAGE");

@@ -52,3 +52,10 @@ value comparisons and existence checks on it fail. `TxnResponse.succeeded()` rep
 ./java/gradlew check -x test
 ./java/gradlew test
 ```
+
+The black-box conformance suites (`CoreBlackboxConformanceTest`, `CoreBlackboxTlsTest`) start Armada containers and are
+skipped unless `ARMADA_BLACKBOX=1` is set and Docker is available. `make conformance-blackbox` sets the flag:
+
+```bash
+ARMADA_BLACKBOX=1 ./java/gradlew test
+```

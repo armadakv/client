@@ -38,10 +38,11 @@ The pin is an Armada release tag (currently `v0.5.0`); the black-box conformance
 make sync-proto
 make generate-proto
 make conformance
+make conformance-blackbox
 make check
 ```
 
-`make generate-proto` regenerates Go and Java protobuf outputs from the shared vendored contract. `make conformance` runs the shared core conformance scenarios against the Go and JVM core SDKs. `make check` validates the scaffold, the protocol sync, generated Go protobuf drift, the conformance fixture scaffold, and the migrated Go and JVM SDKs.
+`make generate-proto` regenerates Go and Java protobuf outputs from the shared vendored contract. `make conformance` runs the shared core conformance scenarios against the Go and JVM core SDKs. `make conformance-blackbox` runs the black-box scenarios against a real Armada container (requires Docker; `ARMADA_IMAGE` overrides the image). The black-box suites are opt-in: `go test` and `./gradlew test` skip them unless `ARMADA_BLACKBOX=1` is set. `make check` validates the scaffold, the protocol sync, generated Go protobuf drift, the conformance fixture scaffold, and the migrated Go and JVM SDKs.
 
 ## Using the SDKs
 
