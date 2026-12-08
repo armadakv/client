@@ -24,6 +24,23 @@ The negotiation type follows the target scheme: an `http://` target connects in 
 for example `NegotiationType.PLAINTEXT` for a plaintext `ip://` target. `ClientBuilder.sslFactory(...)` configures
 the TLS trust and key material and applies whenever the connection negotiates TLS.
 
+## Tables API token
+
+An Armada server started with `--tables.token=<token>` requires the token for the Tables API (`createTable`,
+`deleteTable`, `listTables`). `ClientBuilder.token(...)` sends it as `authorization: Bearer <token>` metadata with
+every call; the KV, Watch and Cluster APIs ignore it.
+
+```java
+Client client = Client.builder()
+        .target("https://armada.example.com:8443")
+        .token(System.getenv("ARMADA_TABLES_TOKEN"))
+        .build();
+```
+
+Like `arctl --token`, the token is only sent over TLS: `build()` throws `IllegalStateException` when the connection
+would be plaintext (an `http://` target, or an explicit plaintext negotiation type), and a call over a connection that
+is not secure fails with `UNAUTHENTICATED` without sending the token. A `null` or empty token sends nothing.
+
 ## Reads
 
 `KV.get` returns at most `GetOption.withLimit` keys (0 means no limit) and a single response is capped at ~4MiB.

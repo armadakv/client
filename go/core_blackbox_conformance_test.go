@@ -40,8 +40,9 @@ type blackboxScenarios struct {
 	TxnRangeRevision        blackboxTxnRangeRevision        `json:"txnRangeRevision"`
 	TxnExists               blackboxTxnExists               `json:"txnExists"`
 
-	Watch      blackboxWatch      `json:"watch"`
-	MemberList blackboxMemberList `json:"memberList"`
+	Watch       blackboxWatch       `json:"watch"`
+	MemberList  blackboxMemberList  `json:"memberList"`
+	TablesToken blackboxTablesToken `json:"tablesToken"`
 }
 
 // blackboxWatch applies history, watches prefix from the first history
@@ -592,6 +593,10 @@ func TestCoreBlackboxConformance(t *testing.T) {
 			t.Fatalf("unexpected member count: got %d want >= %d", len(resp.Members), scenario.MinMembers)
 		}
 	})
+
+	t.Run("tables token", func(t *testing.T) {
+		runBlackboxTablesToken(ctx, t, fixture.Scenarios.TablesToken, image, platform)
+	})
 }
 
 func runGoBlackboxTxnScenario(t *testing.T, ctx context.Context, client *Client, scenario blackboxTxnScenario) {
@@ -683,7 +688,7 @@ func assertGoBlackboxValue(t *testing.T, ctx context.Context, table Table, key, 
 	}
 }
 
-func startArmadaBlackboxContainer(ctx context.Context, t *testing.T, image, platform string) (testcontainers.Container, string, func()) {
+func startArmadaBlackboxContainer(ctx context.Context, t *testing.T, image, platform string, opts ...func(*testcontainers.ContainerRequest)) (testcontainers.Container, string, func()) {
 	t.Helper()
 
 	req := testcontainers.ContainerRequest{
@@ -712,6 +717,9 @@ func startArmadaBlackboxContainer(ctx context.Context, t *testing.T, image, plat
 		// WaitingFor: wait.ForHTTP("/healthz").WithPort("8079/tcp").WithStatusCodeMatcher(func(status int) bool {
 		// return status == 200
 		// }).WithStartupTimeout(90 * time.Second),
+	}
+	for _, opt := range opts {
+		opt(&req)
 	}
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{

@@ -27,6 +27,8 @@ import (
 var (
 	ErrNoAvailableEndpoints = errors.New("armadaclient: no available endpoints")
 	ErrOldCluster           = errors.New("armadaclient: old cluster version")
+	// ErrTokenRequiresTLS is returned when a token is configured but the connection would not use TLS.
+	ErrTokenRequiresTLS = errors.New("armadaclient: refusing to send the token over an insecure connection; use an https:// endpoint or configure TLS")
 	// ErrReadRevisionUnsupported is returned by Get, Iterate and transactions whose Get
 	// operations set WithRev: the server only reads the latest revision.
 	ErrReadRevisionUnsupported = errors.New("armadaclient: WithRev is only supported by Watch")
@@ -53,6 +55,7 @@ type Client struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// authTokenBundle sends the configured token with every RPC; nil without a token.
 	authTokenBundle credentials.Bundle
 
 	callOpts []grpc.CallOption
@@ -242,6 +245,9 @@ func (c *Client) dialWithBalancer(dopts ...grpc.DialOption) (*grpc.ClientConn, e
 
 // dial configures and dials any grpc balancer target.
 func (c *Client) dial(creds grpccredentials.TransportCredentials, dopts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	if c.authTokenBundle != nil && creds == nil {
+		return nil, ErrTokenRequiresTLS
+	}
 	opts := c.dialSetupOpts(creds, dopts...)
 	if c.authTokenBundle != nil {
 		opts = append(opts, grpc.WithPerRPCCredentials(c.authTokenBundle.PerRPCCredentials()))
@@ -351,6 +357,9 @@ func newClient(cfg *config) (*Client, error) {
 		ctx:      ctx,
 		cancel:   cancel,
 		callOpts: defaultCallOpts,
+	}
+	if cfg.Token != "" {
+		client.authTokenBundle = credentials.NewBundle(credentials.Config{Token: cfg.Token})
 	}
 
 	if cfg.Logger != nil {

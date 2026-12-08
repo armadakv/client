@@ -19,15 +19,20 @@ import io.armadakv.core.options.OptionsUtil;
 import io.armadakv.core.options.WatchOption;
 import io.armadakv.test.Armada;
 import io.armadakv.test.ArmadaCluster;
+import io.armadakv.test.ArmadaContainer;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.NegotiationType;
+import io.grpc.testing.TlsTesting;
+import nl.altindag.ssl.SSLFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.Network;
+import org.testcontainers.images.builder.Transferable;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.net.ssl.SSLException;
@@ -50,6 +55,7 @@ class CoreBlackboxConformanceTest {
     private BlackboxFixture fixture;
     private ArmadaCluster cluster;
     private Client client;
+    private String image;
 
     @BeforeAll
     void setUp() throws IOException, SSLException {
@@ -57,7 +63,7 @@ class CoreBlackboxConformanceTest {
         Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker unavailable");
 
         fixture = BlackboxFixture.load();
-        String image = System.getenv("ARMADA_IMAGE");
+        image = System.getenv("ARMADA_IMAGE");
         if (image == null || image.isBlank()) {
             image = fixture.image() != null && !fixture.image().isBlank() ? fixture.image() : DEFAULT_IMAGE;
         }
@@ -75,7 +81,7 @@ class CoreBlackboxConformanceTest {
                 .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
                 .build();
 
-        waitUntilReady();
+        waitUntilReady(client);
     }
 
     @AfterAll
@@ -357,6 +363,57 @@ class CoreBlackboxConformanceTest {
     }
 
     @Test
+    void tablesTokenScenario() throws Exception {
+        var scenario = fixture.scenarios().tablesToken();
+        String api = "https://0.0.0.0:" + Armada.ARMADA_CLIENT_PORT;
+        try (var network = Network.newNetwork();
+             var tls = new ArmadaContainer(image, "armada-1", List.of("armada-1"))
+                .withNetwork(network)
+                .withClusterName("tables-token")
+                .withShouldMountDataDirectory(false)
+                .withAdditionalArgs(List.of(
+                        "--api.address=" + api,
+                        "--api.advertise-address=" + api,
+                        "--api.cert-filename=/etc/armada/tls/server.pem",
+                        "--api.key-filename=/etc/armada/tls/server.key",
+                        "--tables.token=" + scenario.token()))
+                .withCopyToContainer(Transferable.of(TlsTesting.loadCert("server1.pem").readAllBytes(), 0644), "/etc/armada/tls/server.pem")
+                .withCopyToContainer(Transferable.of(TlsTesting.loadCert("server1.key").readAllBytes(), 0644), "/etc/armada/tls/server.key")) {
+            tls.start();
+            URI endpoint = tls.clientEndpoint();
+            String target = "https://" + endpoint.getHost() + ":" + endpoint.getPort();
+
+            try (Client authorized = tlsClient(target, scenario.token());
+                 Client anonymous = tlsClient(target, null);
+                 Client wrong = tlsClient(target, scenario.token() + "-wrong")) {
+                waitUntilReady(authorized);
+                whenReady(() -> authorized.getTablesClient().createTable(scenario.table()));
+                assertThat(authorized.getTablesClient().listTables().tables().stream().map(TableInfo::name))
+                        .contains(scenario.table());
+
+                for (Client unauthorized : List.of(anonymous, wrong)) {
+                    assertThat(catchThrowable(() -> unauthorized.getTablesClient().listTables()))
+                            .isInstanceOfSatisfying(StatusRuntimeException.class,
+                                    e -> assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNAUTHENTICATED));
+                }
+
+                // The KV API does not check the token.
+                anonymous.getKVClient().put(bytes(scenario.table()), bytes("key"), bytes("value"));
+            }
+        }
+    }
+
+    private static Client tlsClient(String target, String token) throws SSLException {
+        // The test certificate is not issued for the container host, so skip verification.
+        return Client.builder()
+                .target(target)
+                .negotiationType(NegotiationType.TLS)
+                .sslFactory(SSLFactory.builder().withUnsafeTrustMaterial().withUnsafeHostnameVerifier().build())
+                .token(token)
+                .build();
+    }
+
+    @Test
     void memberListScenario() {
         var scenario = fixture.scenarios().memberList();
         var response = client.getClusterClient().memberList();
@@ -451,11 +508,18 @@ class CoreBlackboxConformanceTest {
         client.getTablesClient().createTable(table);
     }
 
-    private void waitUntilReady() {
+    private static void waitUntilReady(Client client) {
+        whenReady(() -> client.getTablesClient().listTables());
+    }
+
+    /**
+     * Run the call until the server stops rejecting it as not ready.
+     */
+    private static void whenReady(Runnable call) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (true) {
             try {
-                client.getTablesClient().listTables();
+                call.run();
                 return;
             } catch (StatusRuntimeException e) {
                 if (e.getStatus().getCode() != Status.Code.FAILED_PRECONDITION || System.nanoTime() > deadline) {
@@ -506,8 +570,12 @@ class CoreBlackboxConformanceTest {
             BlackboxTxnRangeRevision txnRangeRevision,
             BlackboxTxnExists txnExists,
             BlackboxWatch watch,
-            BlackboxMemberList memberList
+            BlackboxMemberList memberList,
+            BlackboxTablesToken tablesToken
     ) {
+    }
+
+    record BlackboxTablesToken(String token, String table) {
     }
 
     record BlackboxWatch(String table, String missingTable, String prefix, List<BlackboxWatchChange> history,
