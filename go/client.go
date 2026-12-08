@@ -27,6 +27,9 @@ import (
 var (
 	ErrNoAvailableEndpoints = errors.New("armadaclient: no available endpoints")
 	ErrOldCluster           = errors.New("armadaclient: old cluster version")
+	// ErrReadRevisionUnsupported is returned by Get, Iterate and transactions whose Get
+	// operations set WithRev: the server only reads the latest revision.
+	ErrReadRevisionUnsupported = errors.New("armadaclient: WithRev is only supported by Watch")
 )
 
 var Version = "unknown"

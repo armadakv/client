@@ -42,7 +42,9 @@ func (resp *GetResponse) String() string {
 
 type DeleteResponse struct {
 	Header *ResponseHeader `json:"header,omitempty"`
-	// deleted is the number of keys deleted by the delete range request.
+	// Deleted is the number of keys deleted by the delete range request. It is only
+	// filled in when the request sets WithCount() or WithPrevKV(); otherwise it is 0
+	// even when keys were deleted.
 	Deleted int64 `json:"deleted,omitempty"`
 	// if prev_kv is set in the request, the previous key-value pairs will be returned.
 	PrevKvs []*KeyValue `json:"prev_kvs,omitempty"`
@@ -132,10 +134,9 @@ type Table interface {
 	// By default, Get will return the value for "key", if any.
 	// When passed WithRange(end), Get will return the keys in the range [key, end).
 	// When passed WithFromKey(), Get returns keys greater than or equal to key.
-	// When passed WithRev(rev) with rev > 0, Get retrieves keys at the given revision;
-	// if the required revision is compacted, the request will fail with ErrCompacted .
 	// When passed WithLimit(limit), the number of returned keys is bounded by limit.
-	// When passed WithSort(), the keys will be sorted.
+	// Keys are returned in key order.
+	// Get always reads the latest revision; it fails with ErrReadRevisionUnsupported when passed WithRev(rev) with rev != 0.
 	Get(ctx context.Context, key string, opts ...OpOption) (*GetResponse, error)
 
 	// Iterate retrieves keys in iterator fashion, use this if you expect that the dataset returned will be larger than 4MiB.
@@ -144,10 +145,10 @@ type Table interface {
 	// When passed WithRange(end), Iterate will return the keys in the range [key, end).
 	// When passed WithFromKey(), Iterate returns keys greater than or equal to key.
 	// When passed key "" and WithFromKey(), Iterate returns all keys.
-	// When passed WithRev(rev) with rev > 0, Iterate retrieves keys at the given revision;
-	// if the required revision is compacted, the request will fail with ErrCompacted .
 	// When passed WithLimit(limit), the number of returned keys is bounded by limit.
-	// When passed WithSort(), the keys will be sorted.
+	// Keys are returned in key order.
+	// Iterate always reads the latest revision; it fails with ErrReadRevisionUnsupported when passed WithRev(rev) with rev != 0.
+	// If the stream fails, the iterator yields the error once and stops.
 	Iterate(ctx context.Context, key string, opts ...OpOption) (IteratorResponse, error)
 
 	// Delete deletes a key, or optionally using WithRange(end), [key, end).
@@ -172,10 +173,9 @@ type KV interface {
 	// When passed WithRange(end), Get will return the keys in the range [key, end).
 	// When passed WithFromKey(), Get returns keys greater than or equal to key.
 	// When passed key "" and WithFromKey(), Get returns all keys.
-	// When passed WithRev(rev) with rev > 0, Get retrieves keys at the given revision;
-	// if the required revision is compacted, the request will fail with ErrCompacted .
 	// When passed WithLimit(limit), the number of returned keys is bounded by limit.
-	// When passed WithSort(), the keys will be sorted.
+	// Keys are returned in key order.
+	// Get always reads the latest revision; it fails with ErrReadRevisionUnsupported when passed WithRev(rev) with rev != 0.
 	// Note that a single response is limited by a max size of ~4MiB. If more keys in the range exists the GetResponse.More will be set to true.
 	Get(ctx context.Context, table, key string, opts ...OpOption) (*GetResponse, error)
 
@@ -185,10 +185,10 @@ type KV interface {
 	// When passed WithRange(end), Iterate will return the keys in the range [key, end).
 	// When passed WithFromKey(), Iterate returns keys greater than or equal to key.
 	// When passed key "" and WithFromKey(), Iterate returns all keys.
-	// When passed WithRev(rev) with rev > 0, Iterate retrieves keys at the given revision;
-	// if the required revision is compacted, the request will fail with ErrCompacted .
 	// When passed WithLimit(limit), the number of returned keys is bounded by limit.
-	// When passed WithSort(), the keys will be sorted.
+	// Keys are returned in key order.
+	// Iterate always reads the latest revision; it fails with ErrReadRevisionUnsupported when passed WithRev(rev) with rev != 0.
+	// If the stream fails, the iterator yields the error once and stops.
 	Iterate(ctx context.Context, table, key string, opts ...OpOption) (IteratorResponse, error)
 
 	// Delete deletes a key, or optionally using WithRange(end), [key, end).
@@ -339,6 +339,9 @@ func (kv *kv) Table(name string) Table {
 }
 
 func (kv *kv) Do(ctx context.Context, table string, op Op) (OpResponse, error) {
+	if err := op.checkReadRev(); err != nil {
+		return OpResponse{}, err
+	}
 	var err error
 	switch op.t {
 	case tRange:
@@ -360,21 +363,19 @@ func (kv *kv) Do(ctx context.Context, table string, op Op) (OpResponse, error) {
 				for {
 					r, err := resp.Recv()
 					if err != nil {
-						if errors.Is(err, io.EOF) {
-							break
+						// The stream is done after any error: yield a non-EOF error once and stop.
+						if !errors.Is(err, io.EOF) {
+							yield(nil, err)
 						}
-						if !yield(nil, err) {
-							break
-						}
-					} else {
-						if !yield(&GetResponse{
-							Header: (*ResponseHeader)(r.Header),
-							Kvs:    convKeyValues(r.Kvs),
-							More:   r.More,
-							Count:  r.Count,
-						}, nil) {
-							break
-						}
+						return
+					}
+					if !yield(&GetResponse{
+						Header: (*ResponseHeader)(r.Header),
+						Kvs:    convKeyValues(r.Kvs),
+						More:   r.More,
+						Count:  r.Count,
+					}, nil) {
+						return
 					}
 				}
 			}}, nil

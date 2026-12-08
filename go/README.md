@@ -47,6 +47,32 @@ func main() {
 }
 ```
 
+### Reads and deletes
+
+`Get` and `Iterate` always read the latest revision; keys are returned in key order. The server has no historical
+reads, so `client.WithRev` is only accepted by `Watch` (as the start revision): `Get`, `Iterate` and transaction
+`OpGet` operations with a nonzero `WithRev` fail with `client.ErrReadRevisionUnsupported`.
+
+`Iterate` stops after the first stream error, which it yields once:
+
+```go
+it, err := c.Table("armada-test").Iterate(ctx, "foo/", client.WithPrefix())
+if err != nil {
+	panic(err)
+}
+for resp, err := range it {
+	if err != nil {
+		panic(err) // the iteration ends after an error even if the loop continues
+	}
+	for _, kv := range resp.Kvs {
+		fmt.Println(string(kv.Key), string(kv.Value))
+	}
+}
+```
+
+`DeleteResponse.Deleted` is only filled in when the request sets `client.WithCount()` or `client.WithPrevKV()`;
+otherwise it is 0 even when keys were deleted.
+
 ### Watch
 
 `Watch` streams changes until the loop breaks, the context ends, or the watch fails. It resumes on another
