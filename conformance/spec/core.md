@@ -17,6 +17,14 @@ The suite is intentionally limited to the language-agnostic core client surface.
 
 - `Cluster.Status` once every core SDK exposes it consistently.
 
+## Connection
+
+- Transport security follows the target scheme: an `http://` target connects in plaintext and
+  an `https://` target uses TLS, without further configuration. The JVM SDK lets
+  `ClientBuilder.negotiationType` override the scheme; the Go SDK always drops TLS for `http://`.
+  Targets with other schemes keep the SDK's own default (Go: TLS only when a TLS config is set,
+  JVM: TLS, e.g. for `ip://`).
+
 ## Required behavior areas
 
 1. request and response mapping stays faithful to the vendored protobuf contract,

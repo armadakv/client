@@ -70,8 +70,8 @@ class CoreBlackboxConformanceTest {
         cluster.start();
 
         URI endpoint = cluster.clientEndpoints().get(0);
+        // An http:// target connects in plaintext without an explicit negotiation type.
         client = Client.builder()
-                .negotiationType(NegotiationType.PLAINTEXT)
                 .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
                 .build();
 
@@ -85,6 +85,28 @@ class CoreBlackboxConformanceTest {
         }
         if (cluster != null) {
             cluster.close();
+        }
+    }
+
+    @Test
+    void httpTargetConnectsInPlaintextByDefault() throws Exception {
+        URI endpoint = cluster.clientEndpoints().get(0);
+        try (Client plaintext = Client.builder()
+                .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
+                .build()) {
+            assertThat(plaintext.getClusterClient().memberList().members()).isNotEmpty();
+        }
+    }
+
+    @Test
+    void explicitNegotiationTypeOverridesHttpTarget() throws Exception {
+        URI endpoint = cluster.clientEndpoints().get(0);
+        try (Client tls = Client.builder()
+                .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
+                .negotiationType(NegotiationType.TLS)
+                .build()) {
+            assertThat(catchThrowable(() -> tls.getClusterClient().memberList()))
+                    .isInstanceOf(StatusRuntimeException.class);
         }
     }
 

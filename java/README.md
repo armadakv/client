@@ -11,6 +11,19 @@ The JVM build now uses Armada naming throughout:
 
 The published coordinates are now rooted at `io.armadakv`, with `armada-java-*` artifact names for the JVM modules. The hand-written Java sources live under `io.armadakv.*`, while generated protobuf stubs follow the upstream `armada.v1`/`regatta.v1` contract shape from `api/proto`.
 
+## Connecting
+
+```java
+Client client = Client.builder()
+        .target("https://armada.example.com:8443")
+        .build();
+```
+
+The negotiation type follows the target scheme: an `http://` target connects in plaintext, every other target
+(`https://`, `ip://host1:8443,host2:8443`, ...) negotiates TLS. `ClientBuilder.negotiationType(...)` overrides it,
+for example `NegotiationType.PLAINTEXT` for a plaintext `ip://` target. `ClientBuilder.sslFactory(...)` configures
+the TLS trust and key material and applies whenever the connection negotiates TLS.
+
 ## Transactions
 
 `KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.

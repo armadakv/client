@@ -7,6 +7,7 @@ package io.armadakv.core;
 import com.google.common.base.Strings;
 import io.armadakv.core.encoding.SnappyCodec;
 import io.armadakv.core.impl.ClientImpl;
+import io.armadakv.core.resolver.HttpNameResolver;
 import io.grpc.ClientInterceptor;
 import io.grpc.Codec;
 import io.grpc.CompressorRegistry;
@@ -25,7 +26,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 
 public class ClientBuilder {
 
@@ -74,9 +74,12 @@ public class ClientBuilder {
     }
 
     /**
-     * Configure negotiationType
+     * Configure the negotiation type explicitly, overriding the one derived from the target scheme.
+     * <p>
+     * When not set, an {@code http://} target connects in plaintext and any other target, including
+     * {@code https://} and {@code ip://}, negotiates TLS.
      *
-     * @param negotiationType negotiationType (TLS / plaintext)
+     * @param negotiationType negotiationType (TLS / plaintext), {@code null} to derive it from the target
      * @return this builder
      */
     public ClientBuilder negotiationType(NegotiationType negotiationType) {
@@ -86,7 +89,7 @@ public class ClientBuilder {
     }
 
     /**
-     * Override SSLFactory, used in case of NegotiationType.TLS
+     * Override SSLFactory, used when the connection negotiates TLS (see {@link #negotiationType(NegotiationType)}).
      *
      * @param sslFactory SSLFactory
      * @return this builder
@@ -140,11 +143,10 @@ public class ClientBuilder {
 
         NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(target);
 
-        if (negotiationType != null) {
-            channelBuilder.negotiationType(negotiationType);
-        }
+        NegotiationType effectiveNegotiationType = resolveNegotiationType(target, negotiationType);
+        channelBuilder.negotiationType(effectiveNegotiationType);
 
-        if (Objects.equals(negotiationType, NegotiationType.TLS) && sslFactory != null) {
+        if (effectiveNegotiationType == NegotiationType.TLS && sslFactory != null) {
             channelBuilder.sslContext(GrpcSslContexts.configure(toSslContextBuilder(sslFactory)).build());
         }
 
@@ -168,6 +170,20 @@ public class ClientBuilder {
         channelBuilder.defaultLoadBalancingPolicy("round_robin");
 
         return new ClientImpl(channelBuilder.build(), retryConfig);
+    }
+
+    /**
+     * Resolve the negotiation type for the target: an explicit type wins, otherwise an {@code http://} target is
+     * plaintext and every other target negotiates TLS (the gRPC default).
+     */
+    static NegotiationType resolveNegotiationType(String target, NegotiationType explicit) {
+        if (explicit != null) {
+            return explicit;
+        }
+        if (target.regionMatches(true, 0, HttpNameResolver.SCHEME + "://", 0, HttpNameResolver.SCHEME.length() + 3)) {
+            return NegotiationType.PLAINTEXT;
+        }
+        return NegotiationType.TLS;
     }
 
     private static SslContextBuilder toSslContextBuilder(SSLFactory sslFactory) {
