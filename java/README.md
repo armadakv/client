@@ -24,6 +24,10 @@ The negotiation type follows the target scheme: an `http://` target connects in 
 for example `NegotiationType.PLAINTEXT` for a plaintext `ip://` target. `ClientBuilder.sslFactory(...)` configures
 the TLS trust and key material and applies whenever the connection negotiates TLS.
 
+## Writes
+
+`PutOption.Builder.withLeaseId` is deprecated: Armada has no leases and the value is never sent.
+
 ## Transactions
 
 `KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.

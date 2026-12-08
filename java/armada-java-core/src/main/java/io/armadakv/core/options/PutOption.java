@@ -34,7 +34,9 @@ public final class PutOption {
      * Get the lease id.
      *
      * @return the lease id
+     * @deprecated Armada has no leases; the value is never sent to the server.
      */
+    @Deprecated
     public long getLeaseId() {
         return this.leaseId;
     }
@@ -75,7 +77,9 @@ public final class PutOption {
          * @param leaseId lease id to apply to a put operation
          * @return builder
          * @throws IllegalArgumentException if lease is less than zero.
+         * @deprecated Armada has no leases; the value is ignored and never sent to the server.
          */
+        @Deprecated
         public Builder withLeaseId(long leaseId) {
             checkArgument(leaseId >= 0, "leaseId should greater than or equal to zero: leaseId=%s", leaseId);
             this.leaseId = leaseId;
