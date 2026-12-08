@@ -47,6 +47,31 @@ func main() {
 }
 ```
 
+### Connecting
+
+- `client.WithSecureConfig(&client.SecureConfig{...})` builds TLS from certificate, key and CA files. `client.New`
+  returns an error if a file cannot be read or parsed.
+- `client.WithTLSConfig(tlsConfig)` passes a ready `*tls.Config` instead. `WithSecureConfig` and `WithTLSConfig`
+  replace each other; the last one passed wins.
+- `client.WithInitialConnectionTimeout(d)` makes `client.New` wait up to `d` for the connection to become ready. If
+  it does not, `New` fails with an error that wraps `context.DeadlineExceeded` and names the last connection state.
+  Without it, `New` returns immediately and connects in the background. The wait only applies to `New`: connections
+  made later, such as for `Cluster.Status`, are bounded by the calling operation's context.
+
+When a request fails because its context expired or was canceled, the error wraps `context.DeadlineExceeded` or
+`context.Canceled` (check with `errors.Is`) and keeps gRPC's message, for example the last connection or TLS error.
+
+```go
+c, err := client.New(
+	client.WithEndpoints("127.0.0.1:8443"),
+	client.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}),
+	client.WithInitialConnectionTimeout(5*time.Second),
+)
+if errors.Is(err, context.DeadlineExceeded) {
+	// the server was not reachable within 5 seconds; err says why
+}
+```
+
 ### Reads and deletes
 
 `Get` and `Iterate` always read the latest revision; keys are returned in key order. The server has no historical

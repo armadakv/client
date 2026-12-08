@@ -18,6 +18,7 @@ dependencies {
     api(libs.testcontainers.junit.jupiter)
 
     implementation(libs.auto.service.annotations)
+    implementation(libs.bouncycastle.pkix)
 
     annotationProcessor(libs.auto.service)
 }

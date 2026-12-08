@@ -13,12 +13,14 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.SelinuxContext;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.Transferable;
 
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +34,9 @@ import java.util.stream.Stream;
 
 public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
     private static final Logger LOGGER = LoggerFactory.getLogger(ArmadaContainer.class);
+    private static final String TLS_DIR = "/etc/ssl/armada";
+    private static final String TLS_CERT_FILE = TLS_DIR + "/server.pem";
+    private static final String TLS_KEY_FILE = TLS_DIR + "/server.key";
 
     private final AtomicBoolean configured;
     private final String node;
@@ -39,6 +44,7 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
 
     private String clusterName;
     private boolean ssl;
+    private ArmadaCertificateAuthority certificateAuthority;
     private Path dataDirectory;
     private Collection<String> additionalArgs;
     private boolean shouldMountDataDirectory = true;
@@ -56,6 +62,17 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
 
     public ArmadaContainer withSsl(boolean ssl) {
         this.ssl = ssl;
+        return self();
+    }
+
+    /**
+     * Sets the CA that signs the server certificate in SSL mode. Without one, the container generates its own CA.
+     *
+     * @param certificateAuthority the CA issuing the server certificate
+     * @return self container.
+     */
+    public ArmadaContainer withCertificateAuthority(ArmadaCertificateAuthority certificateAuthority) {
+        this.certificateAuthority = certificateAuthority;
         return self();
     }
 
@@ -105,6 +122,10 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
         withLogConsumer(new Slf4jLogConsumer(LOGGER).withPrefix(node).withSeparateOutputStreams());
         withCommand(createCommand());
 
+        if (ssl) {
+            configureTls();
+        }
+
         String tempUser = this.user;
         if (tempUser == null) {
             tempUser = System.getenv("TC_USER");
@@ -120,6 +141,23 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
         }
 
         waitingFor(Wait.forHttp("/healthz").forPort(Armada.ARMADA_METRICS_PORT).forStatusCode(200));
+    }
+
+    private void configureTls() {
+        if (certificateAuthority == null) {
+            certificateAuthority = ArmadaCertificateAuthority.generate();
+        }
+        // Clients reach the API through the Docker host's mapped port, peers through the network alias.
+        var names = new LinkedHashSet<String>();
+        names.add(node);
+        names.add(getHost());
+        names.add("localhost");
+        names.add("127.0.0.1");
+        names.add("::1");
+        var certificate = certificateAuthority.issueServerCertificate(node, names);
+        // World readable: the image runs as a non-root user and the files are copied in as root.
+        withCopyToContainer(Transferable.of(certificate.certificatePem().getBytes(StandardCharsets.US_ASCII), 0644), TLS_CERT_FILE);
+        withCopyToContainer(Transferable.of(certificate.privateKeyPem().getBytes(StandardCharsets.US_ASCII), 0644), TLS_KEY_FILE);
     }
 
     private Path createDataDirectory(String name) {
@@ -169,20 +207,10 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
 
 
         if (ssl) {
-            withClasspathResourceMapping(
-                    "ssl/cert/" + node + ".pem", "/etc/ssl/armada/server.pem",
-                    BindMode.READ_ONLY,
-                    SelinuxContext.SHARED);
-
-            withClasspathResourceMapping(
-                    "ssl/cert/" + node + ".key", "/etc/ssl/armada/server.key",
-                    BindMode.READ_ONLY,
-                    SelinuxContext.SHARED);
-
-            cmd.add("--cert-file");
-            cmd.add("/etc/ssl/armada/server.pem");
-            cmd.add("--key-file");
-            cmd.add("/etc/ssl/armada/server.key");
+            cmd.add("--api.cert-filename");
+            cmd.add(TLS_CERT_FILE);
+            cmd.add("--api.key-filename");
+            cmd.add(TLS_KEY_FILE);
         }
 
         if (nodes.size() > 1) {
@@ -275,6 +303,16 @@ public class ArmadaContainer extends GenericContainer<ArmadaContainer> {
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("URISyntaxException should never happen here", e);
         }
+    }
+
+    /**
+     * The CA that signed the server certificate, for clients to trust. Set only in SSL mode once the container
+     * is configured (started) or a CA was given with {@link #withCertificateAuthority(ArmadaCertificateAuthority)}.
+     *
+     * @return the certificate authority, if any
+     */
+    public Optional<ArmadaCertificateAuthority> certificateAuthority() {
+        return ssl ? Optional.ofNullable(certificateAuthority) : Optional.empty();
     }
 
     public boolean hasDataDirectoryMounted() {

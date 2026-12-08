@@ -17,6 +17,14 @@ The suite is intentionally limited to the language-agnostic core client surface.
 
 - `Cluster.Status` once every core SDK exposes it consistently.
 
+## Connection
+
+- Transport security follows the target scheme: an `http://` target connects in plaintext and
+  an `https://` target uses TLS, without further configuration. The JVM SDK lets
+  `ClientBuilder.negotiationType` override the scheme; the Go SDK always drops TLS for `http://`.
+  Targets with other schemes keep the SDK's own default (Go: TLS only when a TLS config is set,
+  JVM: TLS, e.g. for `ip://`).
+
 ## Required behavior areas
 
 1. request and response mapping stays faithful to the vendored protobuf contract,
@@ -27,10 +35,12 @@ The suite is intentionally limited to the language-agnostic core client surface.
    `min_create_revision` and `max_create_revision` filters as options; each bound is
    inclusive and 0 means unbounded. Readers use `min_mod_revision = watermark + 1` to
    fetch only keys changed since a previous read (live keys only; deletes are not
-   reported). The server has no historical reads: `KV.Range` always reads the latest
-   revision, so an SDK must reject a read revision (such as Go's `WithRev` on Get, Iterate
-   or a transaction Get) instead of silently ignoring it. An iterate stream ends at its
-   first error; the SDK reports that error once and reads no further,
+   reported). Every `KV.Range` response exposes `more`, set when the range holds more keys
+   than were returned (for example because of `limit`). The server has no historical
+   reads: `KV.Range` always reads the latest revision, so an SDK must reject a read
+   revision (such as Go's `WithRev` on Get, Iterate or a transaction Get) instead of
+   silently ignoring it. An iterate stream ends at its first error; the SDK reports that
+   error once and reads no further,
 6. `Watch.Watch` maps key, range end, start revision, `prev_kv`, `progress_notify` and
    the `NOPUT`/`NODELETE` filters to one `WatchCreateRequest` per stream, always with
    `fragment` set. The SDK:

@@ -11,6 +11,25 @@ The JVM build now uses Armada naming throughout:
 
 The published coordinates are now rooted at `io.armadakv`, with `armada-java-*` artifact names for the JVM modules. The hand-written Java sources live under `io.armadakv.*`, while generated protobuf stubs follow the upstream `armada.v1`/`regatta.v1` contract shape from `api/proto`.
 
+## Connecting
+
+```java
+Client client = Client.builder()
+        .target("https://armada.example.com:8443")
+        .build();
+```
+
+The negotiation type follows the target scheme: an `http://` target connects in plaintext, every other target
+(`https://`, `ip://host1:8443,host2:8443`, ...) negotiates TLS. `ClientBuilder.negotiationType(...)` overrides it,
+for example `NegotiationType.PLAINTEXT` for a plaintext `ip://` target. `ClientBuilder.sslFactory(...)` configures
+the TLS trust and key material and applies whenever the connection negotiates TLS.
+
+## Reads
+
+`KV.get` returns at most `GetOption.withLimit` keys (0 means no limit) and a single response is capped at ~4MiB.
+`GetResponse.more()` is `true` when the range holds more keys than were returned; continue the read from the key
+after the last one returned, or use `KV.iterate`.
+
 ## Transactions
 
 `KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.
@@ -48,7 +67,16 @@ value comparisons and existence checks on it fail. `TxnResponse.succeeded()` rep
 
 ## Local checks
 
+Run these from the repository root (or drop `-p java` inside `java/`):
+
 ```bash
-./java/gradlew check -x test
-./java/gradlew test
+./java/gradlew -p java check -x test
+./java/gradlew -p java test
+```
+
+The black-box conformance suites (`CoreBlackboxConformanceTest`, `CoreBlackboxTlsTest`) start Armada containers and are
+skipped unless `ARMADA_BLACKBOX=1` is set and Docker is available. `make conformance-blackbox` sets the flag:
+
+```bash
+ARMADA_BLACKBOX=1 ./java/gradlew -p java test
 ```

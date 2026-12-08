@@ -53,8 +53,8 @@ class CoreBlackboxConformanceTest {
 
     @BeforeAll
     void setUp() throws IOException, SSLException {
-        //Assumptions.assumeTrue("1".equals(System.getenv("ARMADA_BLACKBOX")), "black-box conformance disabled");
-        //Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker unavailable");
+        Assumptions.assumeTrue("1".equals(System.getenv("ARMADA_BLACKBOX")), "black-box conformance disabled");
+        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "docker unavailable");
 
         fixture = BlackboxFixture.load();
         String image = System.getenv("ARMADA_IMAGE");
@@ -70,8 +70,8 @@ class CoreBlackboxConformanceTest {
         cluster.start();
 
         URI endpoint = cluster.clientEndpoints().get(0);
+        // An http:// target connects in plaintext without an explicit negotiation type.
         client = Client.builder()
-                .negotiationType(NegotiationType.PLAINTEXT)
                 .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
                 .build();
 
@@ -86,6 +86,45 @@ class CoreBlackboxConformanceTest {
         if (cluster != null) {
             cluster.close();
         }
+    }
+
+    @Test
+    void httpTargetConnectsInPlaintextByDefault() throws Exception {
+        URI endpoint = cluster.clientEndpoints().get(0);
+        try (Client plaintext = Client.builder()
+                .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
+                .build()) {
+            assertThat(plaintext.getClusterClient().memberList().members()).isNotEmpty();
+        }
+    }
+
+    @Test
+    void explicitNegotiationTypeOverridesHttpTarget() throws Exception {
+        URI endpoint = cluster.clientEndpoints().get(0);
+        try (Client tls = Client.builder()
+                .target("http://" + endpoint.getHost() + ":" + endpoint.getPort())
+                .negotiationType(NegotiationType.TLS)
+                .build()) {
+            assertThat(catchThrowable(() -> tls.getClusterClient().memberList()))
+                    .isInstanceOf(StatusRuntimeException.class);
+        }
+    }
+
+    @Test
+    void limitedGetReportsMore() {
+        var scenario = fixture.scenarios().iteratePrefix();
+        String table = scenario.table() + "-more";
+        createTable(table);
+        seedTable(table, scenario.seed());
+
+        var limited = client.getKVClient().get(bytes(table), bytes(scenario.prefix()),
+                GetOption.builder().isPrefix(true).withLimit(1).build());
+        assertThat(limited.kvs()).hasSize(1);
+        assertThat(limited.more()).isTrue();
+
+        var all = client.getKVClient().get(bytes(table), bytes(scenario.prefix()), GetOption.builder().isPrefix(true).build());
+        assertThat(all.kvs()).hasSize(scenario.expectedKeys().size());
+        assertThat(all.more()).isFalse();
     }
 
     @Test

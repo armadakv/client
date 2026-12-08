@@ -46,7 +46,8 @@
           "revision": 8
         },
         "kvs": [],
-        "count": 2
+        "count": 2,
+        "more": true
       }
     },
     "getCountOnlyRange": {
