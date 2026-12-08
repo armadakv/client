@@ -123,6 +123,42 @@ func TestInitialConnectionTimeoutListeningServer(t *testing.T) {
 	}
 }
 
+// The initial connection wait only applies while constructing the client: a later Cluster.Status
+// call to an unreachable endpoint must end with its own context, not after InitialConnectionTimeout.
+func TestStatusHonorsCallerContextAfterInitialConnection(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	armadapb.RegisterKVServer(srv, &fakeKVServer{})
+	go srv.Serve(l)
+	defer srv.Stop()
+
+	c, err := New(WithEndpoints(l.Addr().String()), WithInitialConnectionTimeout(30*time.Second))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := closed.Addr().String()
+	_ = closed.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := c.Status(ctx, unreachable); err == nil {
+		t.Fatal("expected Status against a closed port to fail")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Status took %s; it should end with its 200ms context", elapsed)
+	}
+}
+
 func TestToErrKeepsCauseAndMessage(t *testing.T) {
 	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()

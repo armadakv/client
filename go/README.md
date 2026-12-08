@@ -55,7 +55,8 @@ func main() {
   replace each other; the last one passed wins.
 - `client.WithInitialConnectionTimeout(d)` makes `client.New` wait up to `d` for the connection to become ready. If
   it does not, `New` fails with an error that wraps `context.DeadlineExceeded` and names the last connection state.
-  Without it, `New` returns immediately and connects in the background.
+  Without it, `New` returns immediately and connects in the background. The wait only applies to `New`: connections
+  made later, such as for `Cluster.Status`, are bounded by the calling operation's context.
 
 When a request fails because its context expired or was canceled, the error wraps `context.DeadlineExceeded` or
 `context.Canceled` (check with `errors.Is`) and keeps gRPC's message, for example the last connection or TLS error.

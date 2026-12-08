@@ -247,19 +247,22 @@ func (c *Client) dial(creds grpccredentials.TransportCredentials, dopts ...grpc.
 	opts = append(opts, c.cfg.DialOptions...)
 
 	target := fmt.Sprintf("%s://%p/%s", resolver.Schema, c, authority(c.endpoints[0]))
-	conn, err := grpc.NewClient(target, opts...)
-	if err != nil {
-		return nil, err
+	return grpc.NewClient(target, opts...)
+}
+
+// waitForInitialConnection blocks until the client's load-balanced connection is ready, for at
+// most InitialConnectionTimeout. It only runs while constructing the client: connections made
+// later, e.g. by Dial for Cluster.Status, connect lazily and honor the calling operation's context.
+func (c *Client) waitForInitialConnection() error {
+	if c.cfg.InitialConnectionTimeout <= 0 {
+		return nil
 	}
-	if c.cfg.InitialConnectionTimeout > 0 {
-		dctx, cancel := context.WithTimeout(c.ctx, c.cfg.InitialConnectionTimeout)
-		defer cancel()
-		if state, err := waitForReady(dctx, conn); err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("armadaclient: connection did not become ready within %s (last state: %s): %w", c.cfg.InitialConnectionTimeout, state, err)
-		}
+	ctx, cancel := context.WithTimeout(c.ctx, c.cfg.InitialConnectionTimeout)
+	defer cancel()
+	if state, err := waitForReady(ctx, c.conn); err != nil {
+		return fmt.Errorf("armadaclient: connection did not become ready within %s (last state: %s): %w", c.cfg.InitialConnectionTimeout, state, err)
 	}
-	return conn, nil
+	return nil
 }
 
 // waitForReady connects conn and blocks until it is Ready or ctx is done. It returns the
@@ -399,6 +402,12 @@ func newClient(cfg *config) (*Client, error) {
 		return nil, err
 	}
 	client.conn = conn
+	if err := client.waitForInitialConnection(); err != nil {
+		_ = conn.Close()
+		client.cancel()
+		client.resolver.Close()
+		return nil, err
+	}
 
 	client.Cluster = newCluster(client)
 	client.Tables = newTables(client)
