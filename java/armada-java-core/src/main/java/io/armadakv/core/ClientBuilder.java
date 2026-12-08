@@ -35,6 +35,7 @@ public class ClientBuilder {
     private List<ClientInterceptor> interceptors;
     private SSLFactory sslFactory;
     private RetryConfig retryConfig = RetryConfig.DEFAULT;
+    private String token;
 
 
     ClientBuilder() {
@@ -115,6 +116,23 @@ public class ClientBuilder {
     }
 
     /**
+     * Configure the token sent as {@code authorization: Bearer <token>} metadata with every call. An Armada server
+     * started with {@code --tables.token} requires it for the Tables API ({@code createTable}, {@code deleteTable},
+     * {@code listTables}); the other APIs ignore it.
+     * <p>
+     * The token is only sent over TLS: {@link #build()} fails with {@link IllegalStateException} when the
+     * negotiation type is plaintext, and a call over a connection that is not secure fails with
+     * {@code UNAUTHENTICATED} without sending the token.
+     *
+     * @param token the token, {@code null} or empty to send none
+     * @return this builder
+     */
+    public ClientBuilder token(String token) {
+        this.token = Strings.isNullOrEmpty(token) ? null : token;
+        return this;
+    }
+
+    /**
      * The retry configuration. If not set the {@code RetryConfig.DEFAULT} is used.
      *
      * @param retryConfig The retry configuration.
@@ -138,6 +156,9 @@ public class ClientBuilder {
     public Client build() throws SSLException {
         Preconditions.checkState(target != null, "please configure Armada server endpoints before build.");
 
+        Preconditions.checkState(token == null || negotiationType == null || negotiationType == NegotiationType.TLS,
+                "refusing to send the token over an insecure connection; use NegotiationType.TLS");
+
         NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(target);
 
         if (negotiationType != null) {
@@ -154,6 +175,10 @@ public class ClientBuilder {
 
         if (interceptors != null) {
             channelBuilder.intercept(interceptors);
+        }
+
+        if (token != null) {
+            channelBuilder.intercept(new TokenCallCredentials(token).interceptor());
         }
 
         var compressorRegistry = CompressorRegistry.newEmptyInstance();

@@ -11,6 +11,24 @@ The JVM build now uses Armada naming throughout:
 
 The published coordinates are now rooted at `io.armadakv`, with `armada-java-*` artifact names for the JVM modules. The hand-written Java sources live under `io.armadakv.*`, while generated protobuf stubs follow the upstream `armada.v1`/`regatta.v1` contract shape from `api/proto`.
 
+## Tables API token
+
+An Armada server started with `--tables.token=<token>` requires the token for the Tables API (`createTable`,
+`deleteTable`, `listTables`). `ClientBuilder.token(...)` sends it as `authorization: Bearer <token>` metadata with
+every call; the KV, Watch and Cluster APIs ignore it.
+
+```java
+Client client = Client.builder()
+        .target("https://armada.example.com:8443")
+        .negotiationType(NegotiationType.TLS)
+        .token(System.getenv("ARMADA_TABLES_TOKEN"))
+        .build();
+```
+
+Like `arctl --token`, the token is only sent over TLS: `build()` throws `IllegalStateException` when the negotiation
+type is plaintext, and a call over a connection that is not secure fails with `UNAUTHENTICATED` without sending the
+token. A `null` or empty token sends nothing.
+
 ## Transactions
 
 `KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.

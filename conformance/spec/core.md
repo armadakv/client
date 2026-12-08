@@ -76,11 +76,12 @@ The `txnCompareTargets` fixture lists compares by `target` (`VALUE`, `CREATE`, `
 An Armada server started with `--tables.token=<token>` requires gRPC metadata
 `authorization: Bearer <token>` on every `regatta.v1.Tables` call (`Create`, `Delete`, `List`) and
 answers `UNAUTHENTICATED` otherwise; the KV, Watch and Cluster services do not check it. Each SDK
-takes an optional token (Go: `client.WithToken`) and then:
+takes an optional token (Go: `client.WithToken`, JVM: `ClientBuilder.token`) and then:
 
 - sends `authorization: Bearer <token>` with every RPC, and nothing when no or an empty token is set;
 - sends the token only over TLS, like `arctl --token`: creating a client whose connection would be
-  plaintext fails (Go: `ErrTokenRequiresTLS` from `New`), and a call over a connection that is not secure fails without sending the token.
+  plaintext fails (Go: `ErrTokenRequiresTLS` from `New`, JVM: `IllegalStateException` from
+  `build()`), and a call over a connection that is not secure fails without sending the token.
 
 ## Black-box scenarios
 
