@@ -120,14 +120,29 @@ public class ClientBuilder {
     /**
      * The retry configuration. If not set the {@code RetryConfig.DEFAULT} is used.
      *
+     * <p>{@code maxAttempts} is the number of retries after the first attempt and must not be negative.
+     * Retries back off exponentially from {@code delay} up to {@code maxDelay}, so {@code delay} must be
+     * positive and {@code maxDelay} greater than {@code delay}. {@code maxDuration}, when set, must be
+     * greater than {@code delay}.
+     *
      * @param retryConfig The retry configuration.
      * @return this builder
+     * @throws IllegalArgumentException if the configuration is invalid
      */
     public ClientBuilder retry(RetryConfig retryConfig) {
         Preconditions.checkArgument(retryConfig != null, "retryConfig can't be null");
         Preconditions.checkArgument(retryConfig.unit() != null, "unit can't be null");
-        Preconditions.checkArgument(retryConfig.delay() <= 0, "delay must be greater than 0");
-        Preconditions.checkArgument(retryConfig.maxDelay() <= 0, "delay must be greater than 0");
+        Preconditions.checkArgument(retryConfig.maxAttempts() >= 0,
+                "maxAttempts must be greater than or equal to 0, got " + retryConfig.maxAttempts());
+        Preconditions.checkArgument(retryConfig.delay() > 0,
+                "delay must be greater than 0, got " + retryConfig.delay());
+        Preconditions.checkArgument(retryConfig.maxDelay() > retryConfig.delay(),
+                "maxDelay must be greater than delay, got maxDelay " + retryConfig.maxDelay() + " and delay " + retryConfig.delay());
+        if (retryConfig.maxDuration() != null) {
+            Duration delay = Duration.of(retryConfig.delay(), retryConfig.unit());
+            Preconditions.checkArgument(retryConfig.maxDuration().compareTo(delay) > 0,
+                    "maxDuration must be greater than delay, got maxDuration " + retryConfig.maxDuration() + " and delay " + delay);
+        }
         this.retryConfig = retryConfig;
         return this;
     }

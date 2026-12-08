@@ -14,6 +14,13 @@ sourceSets {
     }
 }
 
+// The black-box suites read these, so changing them must rerun the tests instead of reusing a cached result.
+tasks.test {
+    inputs.property("armadaBlackbox", providers.environmentVariable("ARMADA_BLACKBOX").orElse(""))
+    inputs.property("armadaImage", providers.environmentVariable("ARMADA_IMAGE").orElse(""))
+    inputs.property("armadaImagePlatform", providers.environmentVariable("ARMADA_IMAGE_PLATFORM").orElse(""))
+}
+
 dependencies {
     api(project(":armada-java-grpc"))
     api(libs.protobuf.java)
