@@ -281,6 +281,7 @@ func newCertPool(CAFiles []string) (*x509.CertPool, error) {
 			return nil, err
 		}
 
+		found := false
 		for {
 			var block *pem.Block
 			block, pemByte = pem.Decode(pemByte)
@@ -293,6 +294,10 @@ func newCertPool(CAFiles []string) (*x509.CertPool, error) {
 			}
 
 			certPool.AddCert(cert)
+			found = true
+		}
+		if !found {
+			return nil, fmt.Errorf("no PEM certificates found in CA file %s", CAFile)
 		}
 	}
 
