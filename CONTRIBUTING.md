@@ -14,7 +14,8 @@ This repository owns shared Armada client concerns:
 1. Update the pinned Armada protocol ref in `api/upstream.env` when the contract changes.
 2. Run `make sync-proto`.
 3. Run `make generate-proto`.
-4. Run `make conformance` for shared core behavior changes.
+4. Run `make conformance` for shared core behavior changes, and `make conformance-blackbox` (requires Docker) to
+   run the black-box suites against a real Armada server.
 5. Run `make check`.
 6. Keep behavior changes reflected in `conformance/spec/`.
 

@@ -105,6 +105,17 @@ class TokenCallCredentialsTest {
     }
 
     @Test
+    void buildRejectsHttpTargetWithToken() {
+        // An http:// target negotiates plaintext unless TLS is set explicitly.
+        assertThatThrownBy(() -> Client.builder()
+                .target("http://127.0.0.1:8443")
+                .token("secret")
+                .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("insecure connection");
+    }
+
+    @Test
     void clientSendsTokenOverTls() throws Exception {
         assertThat(headersOverTls("secret").get(TokenCallCredentials.AUTHORIZATION)).isEqualTo("Bearer secret");
     }

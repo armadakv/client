@@ -7,10 +7,10 @@
 //	_, err := client.New(
 //		client.WithEndpoints("http://254.0.0.1:12345"),
 //		client.WithInitialConnectionTimeout(2*time.Second),
-//	})
+//	)
 //
-//	if err == context.DeadlineExceeded {
-//		// handle errors
+//	if errors.Is(err, context.DeadlineExceeded) {
+//		// the connection did not become ready within 2 seconds
 //	}
 //
 //	cli, err := client.New(

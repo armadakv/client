@@ -46,6 +46,10 @@ type config struct {
 	// TLS holds the client secure credentials, if any.
 	TLS *tls.Config
 
+	// secure is the SecureConfig set with WithSecureConfig. New turns it into TLS so that
+	// an unreadable or invalid file is returned as an error instead of a panic.
+	secure *SecureConfig
+
 	// Token is sent as "authorization: Bearer <token>" with every RPC, if set.
 	Token string
 
@@ -80,14 +84,14 @@ type SecureConfig struct {
 	InsecureSkipVerify bool `json:"insecure-skip-tls-verify"`
 }
 
-func newTLSConfig(scfg *SecureConfig, lg Logger) *tls.Config {
+func newTLSConfig(scfg *SecureConfig, lg Logger) (*tls.Config, error) {
 	var (
 		tlsCfg *tls.Config
 		err    error
 	)
 
 	if scfg == nil {
-		return nil
+		return nil, nil
 	}
 
 	if scfg.Cert != "" || scfg.Key != "" || scfg.Cacert != "" || scfg.ServerName != "" {
@@ -99,7 +103,7 @@ func newTLSConfig(scfg *SecureConfig, lg Logger) *tls.Config {
 			Logger:        lg,
 		}
 		if tlsCfg, err = cfgtls.ClientConfig(); err != nil {
-			panic(err)
+			return nil, err
 		}
 	}
 
@@ -119,7 +123,7 @@ func newTLSConfig(scfg *SecureConfig, lg Logger) *tls.Config {
 		tlsCfg.InsecureSkipVerify = scfg.InsecureSkipVerify
 	}
 
-	return tlsCfg
+	return tlsCfg, nil
 }
 
 func processHooks(hooks []Hook) ([]Hook, error) {
@@ -167,7 +171,10 @@ func WithDialTimeout(t time.Duration) Option {
 	}
 }
 
-// WithInitialConnectionTimeout sets the initial connection timeout.
+// WithInitialConnectionTimeout makes New wait up to t for the connection to become ready.
+// If it does not, New fails with an error that wraps context.DeadlineExceeded and names the
+// last connection state. By default, or with t <= 0, New does not wait and the connection is
+// established in the background.
 func WithInitialConnectionTimeout(t time.Duration) Option {
 	return func(config *config) {
 		config.InitialConnectionTimeout = t
@@ -206,10 +213,25 @@ func WithHooks(hooks ...Hook) Option {
 	}
 }
 
-// WithSecureConfig sets the TLS and related configs.
+// WithSecureConfig sets the TLS and related configs. The certificate, key and CA files are
+// read by New, which returns an error if any of them cannot be read or parsed.
+//
+// WithSecureConfig and WithTLSConfig replace each other: the last one passed wins.
 func WithSecureConfig(sc *SecureConfig) Option {
 	return func(config *config) {
-		config.TLS = newTLSConfig(sc, config.Logger)
+		config.secure = sc
+		config.TLS = nil
+	}
+}
+
+// WithTLSConfig sets a ready TLS configuration for the connection. The client uses a clone of
+// tc; nil means no TLS configuration (see SecureConfig.InsecureTransport).
+//
+// WithSecureConfig and WithTLSConfig replace each other: the last one passed wins.
+func WithTLSConfig(tc *tls.Config) Option {
+	return func(config *config) {
+		config.secure = nil
+		config.TLS = tc.Clone()
 	}
 }
 
@@ -218,7 +240,8 @@ func WithSecureConfig(sc *SecureConfig) Option {
 // APIs ignore it.
 //
 // The token is only sent over TLS: New fails with ErrTokenRequiresTLS when the connection would be plaintext,
-// for an http:// endpoint or a scheme-less endpoint without WithSecureConfig. An empty token sends nothing.
+// for an http:// endpoint or a scheme-less endpoint without WithSecureConfig or WithTLSConfig. An empty token
+// sends nothing.
 func WithToken(token string) Option {
 	return func(config *config) {
 		config.Token = token

@@ -7,6 +7,7 @@ package io.armadakv.core;
 import com.google.common.base.Strings;
 import io.armadakv.core.encoding.SnappyCodec;
 import io.armadakv.core.impl.ClientImpl;
+import io.armadakv.core.resolver.HttpNameResolver;
 import io.grpc.ClientInterceptor;
 import io.grpc.Codec;
 import io.grpc.CompressorRegistry;
@@ -25,7 +26,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 
 public class ClientBuilder {
 
@@ -75,9 +75,12 @@ public class ClientBuilder {
     }
 
     /**
-     * Configure negotiationType
+     * Configure the negotiation type explicitly, overriding the one derived from the target scheme.
+     * <p>
+     * When not set, an {@code http://} target connects in plaintext and any other target, including
+     * {@code https://} and {@code ip://}, negotiates TLS.
      *
-     * @param negotiationType negotiationType (TLS / plaintext)
+     * @param negotiationType negotiationType (TLS / plaintext), {@code null} to derive it from the target
      * @return this builder
      */
     public ClientBuilder negotiationType(NegotiationType negotiationType) {
@@ -87,7 +90,7 @@ public class ClientBuilder {
     }
 
     /**
-     * Override SSLFactory, used in case of NegotiationType.TLS
+     * Override SSLFactory, used when the connection negotiates TLS (see {@link #negotiationType(NegotiationType)}).
      *
      * @param sslFactory SSLFactory
      * @return this builder
@@ -135,14 +138,29 @@ public class ClientBuilder {
     /**
      * The retry configuration. If not set the {@code RetryConfig.DEFAULT} is used.
      *
+     * <p>{@code maxAttempts} is the number of retries after the first attempt and must not be negative.
+     * Retries back off exponentially from {@code delay} up to {@code maxDelay}, so {@code delay} must be
+     * positive and {@code maxDelay} greater than {@code delay}. {@code maxDuration}, when set, must be
+     * greater than {@code delay}.
+     *
      * @param retryConfig The retry configuration.
      * @return this builder
+     * @throws IllegalArgumentException if the configuration is invalid
      */
     public ClientBuilder retry(RetryConfig retryConfig) {
         Preconditions.checkArgument(retryConfig != null, "retryConfig can't be null");
         Preconditions.checkArgument(retryConfig.unit() != null, "unit can't be null");
-        Preconditions.checkArgument(retryConfig.delay() <= 0, "delay must be greater than 0");
-        Preconditions.checkArgument(retryConfig.maxDelay() <= 0, "delay must be greater than 0");
+        Preconditions.checkArgument(retryConfig.maxAttempts() >= 0,
+                "maxAttempts must be greater than or equal to 0, got " + retryConfig.maxAttempts());
+        Preconditions.checkArgument(retryConfig.delay() > 0,
+                "delay must be greater than 0, got " + retryConfig.delay());
+        Preconditions.checkArgument(retryConfig.maxDelay() > retryConfig.delay(),
+                "maxDelay must be greater than delay, got maxDelay " + retryConfig.maxDelay() + " and delay " + retryConfig.delay());
+        if (retryConfig.maxDuration() != null) {
+            Duration delay = Duration.of(retryConfig.delay(), retryConfig.unit());
+            Preconditions.checkArgument(retryConfig.maxDuration().compareTo(delay) > 0,
+                    "maxDuration must be greater than delay, got maxDuration " + retryConfig.maxDuration() + " and delay " + delay);
+        }
         this.retryConfig = retryConfig;
         return this;
     }
@@ -156,16 +174,15 @@ public class ClientBuilder {
     public Client build() throws SSLException {
         Preconditions.checkState(target != null, "please configure Armada server endpoints before build.");
 
-        Preconditions.checkState(token == null || negotiationType == null || negotiationType == NegotiationType.TLS,
-                "refusing to send the token over an insecure connection; use NegotiationType.TLS");
+        String normalizedTarget = normalizeScheme(target);
+        NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(normalizedTarget);
 
-        NettyChannelBuilder channelBuilder = NettyChannelBuilder.forTarget(target);
+        NegotiationType effectiveNegotiationType = resolveNegotiationType(normalizedTarget, negotiationType);
+        Preconditions.checkState(token == null || effectiveNegotiationType == NegotiationType.TLS,
+                "refusing to send the token over an insecure connection; use an https:// target or NegotiationType.TLS");
+        channelBuilder.negotiationType(effectiveNegotiationType);
 
-        if (negotiationType != null) {
-            channelBuilder.negotiationType(negotiationType);
-        }
-
-        if (Objects.equals(negotiationType, NegotiationType.TLS) && sslFactory != null) {
+        if (effectiveNegotiationType == NegotiationType.TLS && sslFactory != null) {
             channelBuilder.sslContext(GrpcSslContexts.configure(toSslContextBuilder(sslFactory)).build());
         }
 
@@ -196,6 +213,32 @@ public class ClientBuilder {
         channelBuilder.defaultLoadBalancingPolicy("round_robin");
 
         return new ClientImpl(channelBuilder.build(), retryConfig);
+    }
+
+    /**
+     * Resolve the negotiation type for the target: an explicit type wins, otherwise an {@code http://} target is
+     * plaintext and every other target negotiates TLS (the gRPC default).
+     */
+    /**
+     * Lower-cases the scheme of a {@code scheme://...} target. URI schemes are case-insensitive, but the
+     * name resolvers match them exactly, so {@code HTTP://host:port} would otherwise fail to resolve.
+     */
+    static String normalizeScheme(String target) {
+        int separator = target.indexOf("://");
+        if (separator <= 0) {
+            return target;
+        }
+        return target.substring(0, separator).toLowerCase(java.util.Locale.ROOT) + target.substring(separator);
+    }
+
+    static NegotiationType resolveNegotiationType(String target, NegotiationType explicit) {
+        if (explicit != null) {
+            return explicit;
+        }
+        if (target.regionMatches(true, 0, HttpNameResolver.SCHEME + "://", 0, HttpNameResolver.SCHEME.length() + 3)) {
+            return NegotiationType.PLAINTEXT;
+        }
+        return NegotiationType.TLS;
     }
 
     private static SslContextBuilder toSslContextBuilder(SSLFactory sslFactory) {
