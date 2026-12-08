@@ -30,10 +30,6 @@ the TLS trust and key material and applies whenever the connection negotiates TL
 `GetResponse.more()` is `true` when the range holds more keys than were returned; continue the read from the key
 after the last one returned, or use `KV.iterate`.
 
-## Writes
-
-`PutOption.Builder.withLeaseId` is deprecated: Armada has no leases and the value is never sent.
-
 ## Transactions
 
 `KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.
