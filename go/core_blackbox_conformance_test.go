@@ -33,8 +33,15 @@ type blackboxScenarios struct {
 	DeletePrefix   blackboxDeletePrefix   `json:"deletePrefix"`
 	TxnSuccess     blackboxTxnScenario    `json:"txnSuccess"`
 	TxnFailure     blackboxTxnScenario    `json:"txnFailure"`
-	Watch          blackboxWatch          `json:"watch"`
-	MemberList     blackboxMemberList     `json:"memberList"`
+
+	TxnInsertIfAbsent       blackboxTxnInsertIfAbsent       `json:"txnInsertIfAbsent"`
+	TxnCompareAndSwap       blackboxTxnCompareAndSwap       `json:"txnCompareAndSwap"`
+	TxnCreateRevisionExists blackboxTxnCreateRevisionExists `json:"txnCreateRevisionExists"`
+	TxnRangeRevision        blackboxTxnRangeRevision        `json:"txnRangeRevision"`
+	TxnExists               blackboxTxnExists               `json:"txnExists"`
+
+	Watch      blackboxWatch      `json:"watch"`
+	MemberList blackboxMemberList `json:"memberList"`
 }
 
 // blackboxWatch applies history, watches prefix from the first history
@@ -125,13 +132,58 @@ type blackboxTxnScenario struct {
 	ExpectedResponseCount int                `json:"expectedResponseCount"`
 }
 
+// blackboxTxnInsertIfAbsent puts value under CREATE = 0, then fails to put secondValue the same way.
+type blackboxTxnInsertIfAbsent struct {
+	Table       string `json:"table"`
+	Key         string `json:"key"`
+	Value       string `json:"value"`
+	SecondValue string `json:"secondValue"`
+}
+
+// blackboxTxnCompareAndSwap seeds key, reads its mod revision, swaps it under MOD = revision, then
+// fails to swap staleValue under the same, now stale, revision.
+type blackboxTxnCompareAndSwap struct {
+	Table      string `json:"table"`
+	Key        string `json:"key"`
+	SeedValue  string `json:"seedValue"`
+	SwapValue  string `json:"swapValue"`
+	StaleValue string `json:"staleValue"`
+}
+
+// blackboxTxnCreateRevisionExists checks CREATE > 0 holds for presentKey and not for missingKey.
+type blackboxTxnCreateRevisionExists struct {
+	Table      string           `json:"table"`
+	Seed       []blackboxSeedKV `json:"seed"`
+	PresentKey string           `json:"presentKey"`
+	MissingKey string           `json:"missingKey"`
+}
+
+// blackboxTxnRangeRevision compares the revisions of every key under prefix against the highest
+// mod revision among them, and of the empty range under missingPrefix against 0.
+type blackboxTxnRangeRevision struct {
+	Table         string           `json:"table"`
+	Seed          []blackboxSeedKV `json:"seed"`
+	Prefix        string           `json:"prefix"`
+	MissingPrefix string           `json:"missingPrefix"`
+}
+
+// blackboxTxnExists checks the existence predicate for a key and a prefix, present and missing.
+type blackboxTxnExists struct {
+	Table         string           `json:"table"`
+	Seed          []blackboxSeedKV `json:"seed"`
+	Key           string           `json:"key"`
+	MissingKey    string           `json:"missingKey"`
+	Prefix        string           `json:"prefix"`
+	MissingPrefix string           `json:"missingPrefix"`
+}
+
 type blackboxMemberList struct {
 	MinMembers int `json:"minMembers"`
 }
 
 func TestCoreBlackboxConformance(t *testing.T) {
 	if os.Getenv("ARMADA_BLACKBOX") != "1" {
-    	t.Skip("set ARMADA_BLACKBOX=1 to enable black-box conformance tests")
+		t.Skip("set ARMADA_BLACKBOX=1 to enable black-box conformance tests")
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker binary unavailable")
@@ -342,6 +394,119 @@ func TestCoreBlackboxConformance(t *testing.T) {
 		runGoBlackboxTxnScenario(t, ctx, client, fixture.Scenarios.TxnFailure)
 	})
 
+	t.Run("txn insert if absent", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnInsertIfAbsent
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		// Transactions are not retried, so wait until the freshly created table serves requests.
+		if read := waitForGoTableRead(t, ctx, table, scenario.Key); len(read.Kvs) != 0 {
+			t.Fatalf("key %q should start absent: %+v", scenario.Key, read.Kvs)
+		}
+
+		absent := Compare(CreateRevision(scenario.Key), "=", 0)
+		if !goBlackboxTxnHolds(t, ctx, table, absent, OpPut(scenario.Key, scenario.Value)) {
+			t.Fatal("insert of a missing key should succeed")
+		}
+		if goBlackboxTxnHolds(t, ctx, table, absent, OpPut(scenario.Key, scenario.SecondValue)) {
+			t.Fatal("insert of an existing key should fail")
+		}
+		assertGoBlackboxValue(t, ctx, table, scenario.Key, scenario.Value)
+	})
+
+	t.Run("txn compare and swap", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnCompareAndSwap
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		if _, err := table.Put(ctx, scenario.Key, scenario.SeedValue); err != nil {
+			t.Fatalf("seed put failed: %v", err)
+		}
+		read, err := table.Get(ctx, scenario.Key)
+		if err != nil || len(read.Kvs) != 1 {
+			t.Fatalf("read before swap failed: %v %+v", err, read)
+		}
+		rev := read.Kvs[0].ModRevision
+		if rev == 0 {
+			t.Fatalf("read carries no mod revision: %+v", read.Kvs[0])
+		}
+
+		unchanged := Compare(ModRevision(scenario.Key), "=", rev)
+		if !goBlackboxTxnHolds(t, ctx, table, unchanged, OpPut(scenario.Key, scenario.SwapValue)) {
+			t.Fatal("swap at the read mod revision should succeed")
+		}
+		if goBlackboxTxnHolds(t, ctx, table, unchanged, OpPut(scenario.Key, scenario.StaleValue)) {
+			t.Fatal("swap at a stale mod revision should fail")
+		}
+		assertGoBlackboxValue(t, ctx, table, scenario.Key, scenario.SwapValue)
+	})
+
+	t.Run("txn create revision exists", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnCreateRevisionExists
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		seedGoTable(t, ctx, table, scenario.Seed)
+
+		if !goBlackboxTxnHolds(t, ctx, table, Compare(CreateRevision(scenario.PresentKey), ">", 0)) {
+			t.Fatal("CREATE > 0 should hold for an existing key")
+		}
+		if goBlackboxTxnHolds(t, ctx, table, Compare(CreateRevision(scenario.MissingKey), ">", 0)) {
+			t.Fatal("CREATE > 0 should not hold for a missing key")
+		}
+	})
+
+	t.Run("txn range revision", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnRangeRevision
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		seedGoTable(t, ctx, table, scenario.Seed)
+
+		read, err := table.Get(ctx, scenario.Prefix, WithPrefix())
+		if err != nil || len(read.Kvs) == 0 {
+			t.Fatalf("read prefix failed: %v %+v", err, read)
+		}
+		var watermark int64
+		for _, kv := range read.Kvs {
+			watermark = max(watermark, kv.ModRevision)
+		}
+
+		for _, c := range []struct {
+			name string
+			cmp  Cmp
+			want bool
+		}{
+			{"every key modified at or before the watermark", Compare(ModRevision(scenario.Prefix).WithPrefix(), "<", watermark+1), true},
+			{"a key modified at the watermark", Compare(ModRevision(scenario.Prefix).WithPrefix(), "<", watermark), false},
+			{"every key exists", Compare(CreateRevision(scenario.Prefix).WithPrefix(), ">", 0), true},
+			{"empty range compares as revision 0", Compare(CreateRevision(scenario.MissingPrefix).WithPrefix(), "=", 0), true},
+			{"empty range is not modified", Compare(ModRevision(scenario.MissingPrefix).WithPrefix(), ">", 0), false},
+		} {
+			if got := goBlackboxTxnHolds(t, ctx, table, c.cmp); got != c.want {
+				t.Fatalf("%s: got %v want %v", c.name, got, c.want)
+			}
+		}
+	})
+
+	t.Run("txn exists", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnExists
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		seedGoTable(t, ctx, table, scenario.Seed)
+
+		for _, c := range []struct {
+			name string
+			cmp  Cmp
+			want bool
+		}{
+			{"existing key", Value(scenario.Key), true},
+			{"missing key", Value(scenario.MissingKey), false},
+			{"prefix with keys", Value(scenario.Prefix).WithPrefix(), true},
+			{"prefix without keys", Value(scenario.MissingPrefix).WithPrefix(), false},
+		} {
+			if got := goBlackboxTxnHolds(t, ctx, table, c.cmp); got != c.want {
+				t.Fatalf("%s: got %v want %v", c.name, got, c.want)
+			}
+		}
+	})
+
 	t.Run("watch", func(t *testing.T) {
 		scenario := fixture.Scenarios.Watch
 		mustCreateTable(t, ctx, client, scenario.Table)
@@ -477,6 +642,44 @@ func runGoBlackboxTxnScenario(t *testing.T, ctx context.Context, client *Client,
 		if len(getResp.Kvs) != 1 || string(getResp.Kvs[0].Value) != scenario.Seed[0].Value {
 			t.Fatalf("success branch should not have applied")
 		}
+	}
+}
+
+// goBlackboxTxnHolds commits a transaction guarded by cmp and reports whether cmp held.
+func goBlackboxTxnHolds(t *testing.T, ctx context.Context, table Table, cmp Cmp, thenOps ...Op) bool {
+	t.Helper()
+	resp, err := table.Txn(ctx).If(cmp).Then(thenOps...).Commit()
+	if err != nil {
+		t.Fatalf("txn failed: %v", err)
+	}
+	return resp.Succeeded
+}
+
+// waitForGoTableRead reads key until the table serves the read, so a freshly created table is
+// ready before a non-retried request.
+func waitForGoTableRead(t *testing.T, ctx context.Context, table Table, key string) *GetResponse {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		resp, err := table.Get(ctx, key)
+		if err == nil {
+			return resp
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("table did not become ready: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func assertGoBlackboxValue(t *testing.T, ctx context.Context, table Table, key, want string) {
+	t.Helper()
+	resp, err := table.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("get %q failed: %v", key, err)
+	}
+	if len(resp.Kvs) != 1 || string(resp.Kvs[0].Value) != want {
+		t.Fatalf("unexpected value for key %q: got %+v want %q", key, resp.Kvs, want)
 	}
 }
 

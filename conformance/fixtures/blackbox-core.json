@@ -83,6 +83,47 @@
       "expectedSucceeded": false,
       "expectedResponseCount": 1
     },
+    "txnInsertIfAbsent": {
+      "table": "bb-txn-insert-if-absent",
+      "key": "lock",
+      "value": "first",
+      "secondValue": "second"
+    },
+    "txnCompareAndSwap": {
+      "table": "bb-txn-compare-and-swap",
+      "key": "counter",
+      "seedValue": "1",
+      "swapValue": "2",
+      "staleValue": "3"
+    },
+    "txnCreateRevisionExists": {
+      "table": "bb-txn-create-exists",
+      "seed": [
+        { "key": "present", "value": "1" }
+      ],
+      "presentKey": "present",
+      "missingKey": "missing"
+    },
+    "txnRangeRevision": {
+      "table": "bb-txn-range-revision",
+      "seed": [
+        { "key": "pref/a", "value": "1" },
+        { "key": "pref/b", "value": "2" },
+        { "key": "other", "value": "3" }
+      ],
+      "prefix": "pref/",
+      "missingPrefix": "none/"
+    },
+    "txnExists": {
+      "table": "bb-txn-exists",
+      "seed": [
+        { "key": "pref/a", "value": "1" }
+      ],
+      "key": "pref/a",
+      "missingKey": "missing",
+      "prefix": "pref/",
+      "missingPrefix": "none/"
+    },
     "watch": {
       "table": "bb-watch",
       "missingTable": "bb-watch-missing",

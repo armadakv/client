@@ -507,21 +507,45 @@ func IsOptsWithFromKey(opts []OpOption) bool {
 	return ret.isOptsWithFromKey
 }
 
+// CompareTarget names the key field a comparison inspects. The client API does not consume it;
+// build comparisons with Value, CreateRevision or ModRevision instead.
 type CompareTarget int
 
 type CompareResult int
 
 const (
+	// CompareVersion has no Armada equivalent: Armada keys carry no version counter, so the
+	// server has no VERSION compare target.
+	//
+	// Deprecated: Armada does not support version comparisons. Use CompareCreated or
+	// CompareModified, or build comparisons with CreateRevision or ModRevision.
 	CompareVersion CompareTarget = iota
+	// CompareCreated compares the creation revision of a key, see CreateRevision.
 	CompareCreated
+	// CompareModified compares the modification revision of a key, see ModRevision.
 	CompareModified
+	// CompareValue compares the value of a key, see Value.
 	CompareValue
 )
 
+// Cmp is a transaction predicate. Build one with Value, CreateRevision or ModRevision and set
+// its operator and operand with Compare.
 type Cmp struct {
 	*armadapb.Compare
 }
 
+// Compare sets the comparison operator and the right-hand operand of cmp. The stored field of
+// the key (or of every live key in the range, see Cmp.WithRange and Cmp.WithPrefix) is the
+// left-hand side.
+//
+// result is one of "=", "!=", ">" or "<". v must be a string for Value comparisons and an int64
+// or int revision for CreateRevision and ModRevision comparisons. Compare panics on an unknown
+// operator or an operand of the wrong type.
+//
+// A missing key has creation and modification revision 0, so
+// Compare(CreateRevision(key), "=", 0) holds only when the key does not exist and
+// Compare(CreateRevision(key), ">", 0) only when it does. A Value comparison never holds for a
+// missing key.
 func Compare(cmp Cmp, result string, v any) Cmp {
 	var r armadapb.Compare_CompareResult
 
@@ -546,17 +570,58 @@ func Compare(cmp Cmp, result string, v any) Cmp {
 			panic("bad compare value")
 		}
 		cmp.TargetUnion = &armadapb.Compare_Value{Value: []byte(val)}
+	case armadapb.Compare_CREATE:
+		cmp.TargetUnion = &armadapb.Compare_CreateRevision{CreateRevision: mustInt64(v)}
+	case armadapb.Compare_MOD:
+		cmp.TargetUnion = &armadapb.Compare_ModRevision{ModRevision: mustInt64(v)}
 	default:
 		panic("Unknown compare type")
 	}
 	return cmp
 }
 
+// Value returns a comparison on the value of key; set the operator and operand with Compare.
+//
+// Passed to If without Compare, it is an existence check: it holds when key exists or, with
+// Cmp.WithRange or Cmp.WithPrefix, when at least one key in the range exists.
 func Value(key string) Cmp {
 	cmp := Cmp{Compare: &armadapb.Compare{}}
 	cmp.Key = []byte(key)
 	cmp.Target = armadapb.Compare_VALUE
 	return cmp
+}
+
+// CreateRevision returns a comparison on the creation revision of key, the revision at which
+// the current incarnation of the key was created; a missing key has creation revision 0. Set the
+// operator and revision with Compare, for example Compare(CreateRevision("k"), "=", 0) to insert
+// only if absent.
+func CreateRevision(key string) Cmp {
+	cmp := Cmp{Compare: &armadapb.Compare{}}
+	cmp.Key = []byte(key)
+	cmp.Target = armadapb.Compare_CREATE
+	return cmp
+}
+
+// ModRevision returns a comparison on the modification revision of key, the revision of its last
+// write; a missing key has modification revision 0. Set the operator and revision with Compare,
+// for example Compare(ModRevision("k"), "=", kv.ModRevision) to write only if the key has not
+// changed since it was read.
+func ModRevision(key string) Cmp {
+	cmp := Cmp{Compare: &armadapb.Compare{}}
+	cmp.Key = []byte(key)
+	cmp.Target = armadapb.Compare_MOD
+	return cmp
+}
+
+func mustInt64(v any) int64 {
+	switch val := v.(type) {
+	case int64:
+		return val
+	case int:
+		return int64(val)
+	default:
+		panic("bad compare value")
+	}
 }
 
 // KeyBytes returns the byte slice holding with the comparison key.
@@ -582,13 +647,15 @@ func (cmp Cmp) WithValueBytes(v []byte) Cmp {
 	return cmp
 }
 
-// WithRange sets the comparison to scan the range [key, end).
+// WithRange sets the comparison to scan the range [key, end). The comparison holds only if it
+// holds for every live key in the range. On an empty range, a revision comparison is evaluated
+// once against revision 0, a Value comparison fails, and a Value existence check fails.
 func (cmp Cmp) WithRange(end string) Cmp {
 	cmp.RangeEnd = []byte(end)
 	return cmp
 }
 
-// WithPrefix sets the comparison to scan all keys prefixed by the key.
+// WithPrefix sets the comparison to scan all keys prefixed by the key, see WithRange.
 func (cmp Cmp) WithPrefix() Cmp {
 	cmp.RangeEnd = getPrefix(cmp.Key)
 	return cmp
