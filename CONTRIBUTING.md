@@ -21,6 +21,6 @@ This repository owns shared Armada client concerns:
 
 ## Repository conventions
 
-- Keep language SDKs at the repository root (`go/`, `java/`, ...).
+- Keep language SDKs at the repository root (`go/`, `java/`, `python/`, `rust/`, ...).
 - Do not hand-edit synced protobuf files under `api/proto/`.
 - Keep release notes repo-wide even when only one language SDK changes.

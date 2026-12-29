@@ -1,0 +1,9 @@
+[package]
+name = "armadakv"
+version = "0.4.0-dev"
+edition = "2024"
+rust-version = "1.88"
+description = "Rust client for the Armada key-value store"
+license = "MIT"
+repository = "https://github.com/armadakv/client"
+readme = "README.md"

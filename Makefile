@@ -20,8 +20,16 @@ check-go-proto:
 generate-java-proto:
 	./scripts/generate-java-proto.sh
 
+.PHONY: generate-python-proto
+generate-python-proto:
+	./scripts/generate-python-proto.sh
+
+.PHONY: check-python-proto
+check-python-proto:
+	./scripts/check-python-proto.sh
+
 .PHONY: generate-proto
-generate-proto: generate-go-proto generate-java-proto
+generate-proto: generate-go-proto generate-java-proto generate-python-proto
 
 .PHONY: check-layout
 check-layout:
@@ -47,8 +55,16 @@ check-go:
 check-java:
 	./scripts/check-java.sh
 
+.PHONY: check-python
+check-python:
+	./scripts/check-python.sh
+
+.PHONY: check-rust
+check-rust:
+	./scripts/check-rust.sh
+
 .PHONY: check
-check: check-layout check-conformance check-go check-java
+check: check-layout check-conformance check-go check-java check-python check-rust
 
 .PHONY: release-dry-run
 release-dry-run:

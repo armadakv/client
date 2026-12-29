@@ -24,3 +24,15 @@ export ARMADA_IMAGE_PLATFORM="${ARMADA_IMAGE_PLATFORM:-linux/amd64}"
     --tests 'io.armadakv.core.impl.CoreBlackboxConformanceTest' \
     --tests 'io.armadakv.core.impl.CoreBlackboxTlsTest'
 )
+
+(
+  cd "${ROOT_DIR}/python"
+  [[ -x .venv/bin/python ]] || "${PYTHON:-python3}" -m venv .venv
+  .venv/bin/python -m pip install --quiet --disable-pip-version-check -e ".[dev]"
+  .venv/bin/python -m pytest tests/test_blackbox.py
+)
+
+(
+  cd "${ROOT_DIR}/rust"
+  cargo test --test blackbox
+)

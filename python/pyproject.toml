@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "armadakv"
+version = "0.4.0.dev0"
+description = "Asyncio Python client for the Armada key-value store"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "grpcio>=1.71.0",
+    "protobuf>=5.29.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/armadakv/client"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "grpc-stubs>=1.53",
+    "types-protobuf>=5.29",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/armadakv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["src/armadakv/_proto"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+mypy_path = "src"
+packages = ["armadakv"]
+exclude = ["src/armadakv/_proto/"]
+
+[[tool.mypy.overrides]]
+module = "armadakv._proto.*"
+ignore_errors = true
+follow_imports = "skip"

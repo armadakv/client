@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: prepare-release.sh X.Y.Z (release) | prepare-release.sh --next X.Y.Z (next Java snapshot)
+# Usage: prepare-release.sh X.Y.Z (release) | prepare-release.sh --next X.Y.Z (next development version)
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE=github.com/armadakv/client/go
@@ -18,14 +18,31 @@ set_java_version() {
   rm -f "${ROOT_DIR}/java/gradle.properties.bak"
 }
 
+# python/pyproject.toml and rust/Cargo.toml: the first `version = "..."` line is the package version.
+set_toml_version() {
+  "${ROOT_DIR}/scripts/toml-version.sh" "$1" "$2"
+}
+
+set_python_version() { set_toml_version "${ROOT_DIR}/python/pyproject.toml" "$1"; }
+
+set_rust_version() {
+  set_toml_version "${ROOT_DIR}/rust/Cargo.toml" "$1"
+  # keep the lockfile entry of the crate itself in step
+  (cd "${ROOT_DIR}/rust" && cargo update --offline --workspace >/dev/null 2>&1 || true)
+}
+
 if ${next}; then
   set_java_version "${VERSION}-SNAPSHOT"
-  echo "java: ${VERSION}-SNAPSHOT"
+  set_python_version "${VERSION}.dev0"
+  set_rust_version "${VERSION}-dev"
+  echo "java: ${VERSION}-SNAPSHOT, python: ${VERSION}.dev0, rust: ${VERSION}-dev"
   exit 0
 fi
 
 set_java_version "${VERSION}"
-echo "java: ${VERSION}"
+set_python_version "${VERSION}"
+set_rust_version "${VERSION}"
+echo "java: ${VERSION}, python: ${VERSION}, rust: ${VERSION}"
 while read -r dir module; do
   [[ "${module}" == "${CORE}" ]] && continue
   if grep -qE "^\s*${CORE} v" "${ROOT_DIR}/${dir}/go.mod"; then
