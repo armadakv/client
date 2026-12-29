@@ -10,3 +10,8 @@ coverage/
 conformance/reports/*.json
 conformance/reports/*.xml
 conformance/reports/*.txt
+
+__pycache__/
+*.pyc
+.venv/
+target/
