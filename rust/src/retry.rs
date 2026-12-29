@@ -73,13 +73,13 @@ impl Backoff {
         if self.attempt >= self.cfg.max_attempts || !safe_to_retry(status, repeatable) {
             return None;
         }
+        let wait = jitter(self.delay);
         if let Some(budget) = self.cfg.max_duration
-            && self.start.elapsed() + self.delay > budget
+            && self.start.elapsed() + wait > budget
         {
             return None;
         }
         tracing::debug!(attempt = self.attempt, error = %status, "retrying call");
-        let wait = jitter(self.delay);
         self.delay = (self.delay * 2).min(self.cfg.max_delay);
         self.attempt += 1;
         Some(wait)
@@ -149,6 +149,22 @@ mod tests {
     fn a_server_message_is_not_evidence_of_a_connect_failure() {
         for msg in ["connection refused", "tcp connect error", "dns error"] {
             assert!(!is_connect_failure(&Status::unavailable(msg)), "{msg}");
+        }
+    }
+
+    #[test]
+    fn a_wait_never_exceeds_the_duration_budget() {
+        let cfg = RetryConfig {
+            max_attempts: 10,
+            delay: Duration::from_millis(50),
+            max_delay: Duration::from_millis(50),
+            max_duration: Some(Duration::from_millis(51)),
+        };
+        let status = Status::unavailable("down");
+        for _ in 0..200 {
+            if let Some(wait) = Backoff::new(&cfg).next(&status, true) {
+                assert!(wait <= Duration::from_millis(51), "{wait:?}");
+            }
         }
     }
 

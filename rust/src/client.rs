@@ -430,33 +430,33 @@ fn forward_changes(
     tx
 }
 
+/// Waits until one of the seeds accepts a connection.
+///
+/// Every seed retries on its own, so one that stalls cannot hold back another that is still coming up.
 async fn wait_for_connection(seeds: &[(String, Endpoint)], timeout: Duration) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut last = String::from("no connection attempt finished");
-    loop {
-        let attempts = seeds
-            .iter()
-            .map(|(_, ep)| Box::pin(async move { ep.connect().await.map_err(|e| describe(&e)) }));
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, futures_util::future::select_ok(attempts)).await {
-            Ok(Ok(_)) => return Ok(()),
-            Ok(Err(e)) => last = e,
-            Err(_) => {
-                return Err(Error::ConnectTimeout {
-                    timeout,
-                    cause: last,
-                });
+    let last = Mutex::new(String::from("no connection attempt finished"));
+    let attempts = seeds.iter().map(|(_, ep)| {
+        let last = &last;
+        Box::pin(async move {
+            loop {
+                match ep.connect().await {
+                    Ok(_) => return,
+                    Err(e) => *last.lock().unwrap_or_else(|e| e.into_inner()) = describe(&e),
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-        }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(Error::ConnectTimeout {
-                timeout,
-                cause: last,
-            });
-        }
-        tokio::time::sleep(remaining.min(Duration::from_millis(100))).await;
+        })
+    });
+    let connected = tokio::time::timeout(timeout, futures_util::future::select_all(attempts))
+        .await
+        .is_ok();
+    if connected {
+        return Ok(());
     }
+    Err(Error::ConnectTimeout {
+        timeout,
+        cause: last.into_inner().unwrap_or_else(|e| e.into_inner()),
+    })
 }
 
 fn describe(e: &tonic::transport::Error) -> String {

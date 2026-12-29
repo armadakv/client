@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rustls::DigitallySignedStruct;
 use rustls::SignatureScheme;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 
@@ -46,9 +47,7 @@ impl ResolvedTls {
         } else {
             for ca in &cfg.ca {
                 let pem = ca.read()?;
-                if !pem.windows(11).any(|w| w == b"-----BEGIN ") {
-                    return Err(Error::Config("CA file holds no PEM certificate".into()));
-                }
+                validate_ca(&pem)?;
                 config = config.ca_certificate(Certificate::from_pem(pem));
             }
         }
@@ -65,6 +64,21 @@ impl ResolvedTls {
         };
         res.map_err(|e| Error::Config(format!("invalid TLS config: {e}")))
     }
+}
+
+/// Requires at least one certificate and that each is usable as a trust anchor.
+fn validate_ca(pem: &[u8]) -> Result<()> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(pem) {
+        let cert = cert.map_err(|e| Error::Config(format!("invalid CA certificate PEM: {e}")))?;
+        roots
+            .add(cert)
+            .map_err(|e| Error::Config(format!("unusable CA certificate: {e}")))?;
+    }
+    if roots.is_empty() {
+        return Err(Error::Config("CA file holds no PEM certificate".into()));
+    }
+    Ok(())
 }
 
 /// Accepts any server certificate; used by [`TlsConfig::insecure_skip_verify`].

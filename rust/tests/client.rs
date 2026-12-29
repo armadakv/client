@@ -103,6 +103,28 @@ async fn build_returns_tls_config_errors() {
         .unwrap_err();
     assert!(matches!(err, Error::Config(_)), "got {err}");
 
+    let (_, key) = common::test_certificate();
+    let bad_der = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    let unusable = [
+        (
+            "private key as CA",
+            TlsConfig::new().ca_certificate_pem(key),
+        ),
+        (
+            "undecodable CA certificate",
+            TlsConfig::new().ca_certificate_pem(bad_der),
+        ),
+    ];
+    for (name, tls) in unusable {
+        let err = Client::builder()
+            .endpoint("https://127.0.0.1:1")
+            .tls(tls)
+            .build()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Config(_)), "{name}: got {err}");
+    }
+
     let dir = std::env::temp_dir().join(format!("armadakv-tls-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let junk = dir.join("junk.pem");
@@ -422,4 +444,41 @@ async fn a_stalled_seed_does_not_use_up_the_connection_timeout() {
         started.elapsed()
     );
     held.abort();
+}
+
+#[tokio::test]
+async fn a_seed_that_comes_up_late_is_used_while_another_seed_stalls() {
+    let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stalled_addr = stalled.local_addr().unwrap();
+    let held = tokio::spawn(async move {
+        let mut conns = Vec::new();
+        while let Ok((conn, _)) = stalled.accept().await {
+            conns.push(conn);
+        }
+    });
+
+    let late = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let late_addr = late.local_addr().unwrap();
+    drop(late);
+    let fake = Fake::new();
+    let starter = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let listener = tokio::net::TcpListener::bind(late_addr).await.unwrap();
+            fake.serve_listener(listener).await
+        })
+    };
+
+    Client::builder()
+        .endpoints([
+            format!("https://{stalled_addr}"),
+            format!("http://{late_addr}"),
+        ])
+        .initial_connection_timeout(Duration::from_secs(5))
+        .build()
+        .await
+        .expect("the late seed should be retried until it is up");
+    held.abort();
+    drop(starter.await.unwrap());
 }
