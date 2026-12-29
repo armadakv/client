@@ -281,6 +281,11 @@ func convToOp(reqOp *armadapb.RequestOp) Op {
 			limit:     op.RequestRange.Limit,
 			keysOnly:  op.RequestRange.KeysOnly,
 			countOnly: op.RequestRange.CountOnly,
+
+			minModRev:    op.RequestRange.MinModRevision,
+			maxModRev:    op.RequestRange.MaxModRevision,
+			minCreateRev: op.RequestRange.MinCreateRevision,
+			maxCreateRev: op.RequestRange.MaxCreateRevision,
 		}
 	case *armadapb.RequestOp_RequestPut:
 		return Op{

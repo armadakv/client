@@ -413,6 +413,39 @@ class CoreConformanceTest {
     }
 
     @Test
+    void txnGetRevisionFiltersScenario() {
+        var scenario = fixture.scenarios().txnGetRevisionFilters();
+        var stub = new KVConformanceStub();
+        stub.txnResponse = armada.v1.TxnResponse.newBuilder().setSucceeded(true).build();
+        serviceRegistry.addService(stub);
+
+        var options = scenario.options();
+        kvClient.txn(bytes(scenario.table()))
+                .Then(Op.get(bytes(scenario.key()), GetOption.builder()
+                        .isPrefix(options.prefix())
+                        .withKeysOnly(options.keysOnly())
+                        .withLimit(options.limit())
+                        .withMinModRevision(options.minModRevision())
+                        .withMaxModRevision(options.maxModRevision())
+                        .withMinCreateRevision(options.minCreateRevision())
+                        .withMaxCreateRevision(options.maxCreateRevision())
+                        .build()))
+                .commit();
+
+        assertThat(stub.lastTxnRequest.getSuccessList()).hasSize(1);
+        var range = stub.lastTxnRequest.getSuccess(0).getRequestRange();
+        var expected = scenario.expectedRequest();
+        assertThat(range.getRangeEnd().toStringUtf8()).isEqualTo(expected.rangeEnd());
+        assertThat(range.getLimit()).isEqualTo(expected.limit());
+        assertThat(range.getKeysOnly()).isEqualTo(expected.keysOnly());
+        assertThat(range.getCountOnly()).isEqualTo(expected.countOnly());
+        assertThat(range.getMinModRevision()).isEqualTo(expected.minModRevision());
+        assertThat(range.getMaxModRevision()).isEqualTo(expected.maxModRevision());
+        assertThat(range.getMinCreateRevision()).isEqualTo(expected.minCreateRevision());
+        assertThat(range.getMaxCreateRevision()).isEqualTo(expected.maxCreateRevision());
+    }
+
+    @Test
     void txnFailureOpsScenario() {
         var scenario = fixture.scenarios().txnFailureOps();
         var stub = new KVConformanceStub();
@@ -864,6 +897,7 @@ class CoreConformanceTest {
             TxnScenario txnCompareAndOps,
             TxnScenario txnFailureOps,
             TxnTargetsScenario txnCompareTargets,
+            RangeScenario txnGetRevisionFilters,
             ErrorScenario getUnavailableError,
             MemberListScenario memberList,
             WatchScenario watchOptions,

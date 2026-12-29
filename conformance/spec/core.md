@@ -65,7 +65,12 @@ The suite is intentionally limited to the language-agnostic core client surface.
    - an existence check sets `target = VALUE` and leaves `target_union` unset; it holds when
      the key, or at least one live key in `[key, range_end)`, exists;
    - range and prefix compares set `range_end` the same way `KV.Range` does.
-8. `KV.DeleteRange` returns `deleted` only when the request sets `count` or `prev_kv`;
+8. A `Get` inside `KV.Txn` maps to the same `RequestOp.Range` fields as `KV.Range`: key, range end,
+   `limit`, `keys_only`, `count_only` and the four revision filters (item 5). The server validates and
+   applies the filters in a transaction exactly as in a plain range read, so an SDK must not drop them.
+   The `txnGetRevisionFilters` fixture covers this. A read revision is rejected in a transaction Get
+   like in any other read (item 5).
+9. `KV.DeleteRange` returns `deleted` only when the request sets `count` or `prev_kv`;
    otherwise the server reports 0 even when keys were deleted.
 
    The server compares the stored field (left) to the operand (right). A missing key has
@@ -100,7 +105,7 @@ takes an optional token (Go: `client.WithToken`, JVM: `ClientBuilder.token`) and
 
 ## Black-box scenarios
 
-`conformance/fixtures/blackbox-core.json` drives the Go and JVM suites against a real Armada
+`conformance/fixtures/blackbox-core.json` drives the Go, JVM, Python and Rust suites against a real Armada
 server (`make conformance-blackbox`). The transaction compare scenarios check, against the
 server's evaluation:
 
@@ -112,6 +117,8 @@ server's evaluation:
 - `txnRangeRevision`: prefix compares hold only if every key matches (`MOD < watermark + 1` holds,
   `MOD < watermark` does not, where the watermark is the highest mod revision under the prefix),
   and an empty prefix compares as revision 0;
+- `txnRevisionFilters`: a transaction Get under each of the four revision filters returns the same keys as
+  the plain Get of `revisionFilters`;
 - `txnExists`: the existence check holds for an existing key and a prefix with keys, and not for a
   missing key or an empty prefix.
 - `tablesToken`: against a second server with a TLS API and `--tables.token=<token>`, a client with
@@ -120,4 +127,4 @@ server's evaluation:
 
 ## Current fixture source
 
-`conformance/fixtures/core-sdk.json` is the shared fixture source for the Go and JVM core harnesses.
+`conformance/fixtures/core-sdk.json` is the shared fixture source for the Go, JVM, Python and Rust core harnesses.

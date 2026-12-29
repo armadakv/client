@@ -109,6 +109,10 @@ public abstract class Op {
                 .setCountOnly(option.isCountOnly())
                 .setLimit(option.getLimit())
                 .setKeysOnly(option.isKeysOnly())
+                .setMinModRevision(option.getMinModRevision())
+                .setMaxModRevision(option.getMaxModRevision())
+                .setMinCreateRevision(option.getMinCreateRevision())
+                .setMaxCreateRevision(option.getMaxCreateRevision())
                 .build();
 
     }

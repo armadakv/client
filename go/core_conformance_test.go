@@ -32,6 +32,7 @@ type coreConformanceFixture struct {
 		TxnCompareAndOps  txnScenario        `json:"txnCompareAndOps"`
 		TxnFailureOps     txnScenario        `json:"txnFailureOps"`
 		TxnCompareTargets txnTargetsScenario `json:"txnCompareTargets"`
+		TxnGetRevFilters  rangeScenario      `json:"txnGetRevisionFilters"`
 		GetUnavailable    errorScenario      `json:"getUnavailableError"`
 		MemberList        memberListScenario `json:"memberList"`
 
@@ -780,6 +781,33 @@ func TestCoreConformance(t *testing.T) {
 				assertConformanceCompare(t, recorded.Request.cmps[0].Compare, c)
 			})
 		}
+	})
+
+	t.Run("txn get revision filters", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnGetRevFilters
+		fake, stop := NewFake(FakeResponse{Response: (&TxnResponse{Succeeded: true}).OpResponse()})
+		defer stop()
+
+		client := fake.Client()
+		defer client.Close()
+
+		opts := []OpOption{WithPrefix(), WithKeysOnly(), WithLimit(scenario.Options.Limit)}
+		opts = append(opts, revisionFilterOptions(scenario.Options.revisionFilters)...)
+		if _, err := client.Txn(context.Background(), scenario.Table).Then(OpGet(scenario.Key, opts...)).Commit(); err != nil {
+			t.Fatalf("txn returned error: %v", err)
+		}
+
+		recorded := singleRecordedRequest(t, fake.RecordedRequests())
+		assertEqual(t, len(recorded.Request.thenOps), 1, "success op count")
+		got := recorded.Request.thenOps[0]
+		assertEqual(t, string(got.RangeBytes()), scenario.ExpectedRequest.RangeEnd, "range end")
+		assertEqual(t, got.limit, scenario.ExpectedRequest.Limit, "limit")
+		assertEqual(t, got.keysOnly, scenario.ExpectedRequest.KeysOnly, "keysOnly")
+		assertEqual(t, got.countOnly, scenario.ExpectedRequest.CountOnly, "countOnly")
+		assertEqual(t, got.MinModRev(), scenario.ExpectedRequest.MinModRevision, "txn get min mod revision")
+		assertEqual(t, got.MaxModRev(), scenario.ExpectedRequest.MaxModRevision, "txn get max mod revision")
+		assertEqual(t, got.MinCreateRev(), scenario.ExpectedRequest.MinCreateRevision, "txn get min create revision")
+		assertEqual(t, got.MaxCreateRev(), scenario.ExpectedRequest.MaxCreateRevision, "txn get max create revision")
 	})
 
 	t.Run("get unavailable error", func(t *testing.T) {

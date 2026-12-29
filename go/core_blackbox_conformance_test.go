@@ -30,6 +30,7 @@ type blackboxScenarios struct {
 	PutGet         blackboxPutGet         `json:"putGet"`
 	IteratePrefix  blackboxIteratePrefix  `json:"iteratePrefix"`
 	RevFilters     blackboxRevFilters     `json:"revisionFilters"`
+	TxnRevFilters  blackboxRevFilters     `json:"txnRevisionFilters"`
 	DeletePrefix   blackboxDeletePrefix   `json:"deletePrefix"`
 	TxnSuccess     blackboxTxnScenario    `json:"txnSuccess"`
 	TxnFailure     blackboxTxnScenario    `json:"txnFailure"`
@@ -289,6 +290,53 @@ func TestCoreBlackboxConformance(t *testing.T) {
 		slices.Sort(expected)
 		if !slices.Equal(keys, expected) {
 			t.Fatalf("unexpected iterate keys: got %v want %v", keys, expected)
+		}
+	})
+
+	// A transaction Get carries the same revision filters as a plain Get.
+	t.Run("txn revision filters", func(t *testing.T) {
+		scenario := fixture.Scenarios.TxnRevFilters
+		mustCreateTable(t, ctx, client, scenario.Table)
+		table := client.Table(scenario.Table)
+		seedGoTable(t, ctx, table, scenario.Seed)
+
+		seeded, err := table.Get(ctx, "", WithFromKey())
+		if err != nil {
+			t.Fatalf("get seeded keys failed: %v", err)
+		}
+		var watermark int64
+		for _, kv := range seeded.Kvs {
+			watermark = max(watermark, kv.ModRevision)
+		}
+		if watermark == 0 {
+			t.Fatalf("seeded keys carry no mod revision: %+v", seeded)
+		}
+		seedGoTable(t, ctx, table, scenario.Changes)
+
+		for _, c := range []struct {
+			name string
+			opt  OpOption
+			want []string
+		}{
+			{"min mod revision after seed", WithMinModRev(watermark + 1), scenario.Expected.MinModRevisionAfterSeed},
+			{"max mod revision at seed", WithMaxModRev(watermark), scenario.Expected.MaxModRevisionAtSeed},
+			{"min create revision after seed", WithMinCreateRev(watermark + 1), scenario.Expected.MinCreateRevisionAfterSeed},
+			{"max create revision at seed", WithMaxCreateRev(watermark), scenario.Expected.MaxCreateRevisionAtSeed},
+		} {
+			resp, err := table.Txn(ctx).Then(OpGet(scenario.Prefix, WithPrefix(), c.opt)).Commit()
+			if err != nil {
+				t.Fatalf("%s: txn failed: %v", c.name, err)
+			}
+			if len(resp.Responses) != 1 {
+				t.Fatalf("%s: got %d responses, want 1", c.name, len(resp.Responses))
+			}
+			var got []string
+			for _, kv := range resp.Responses[0].Get().Kvs {
+				got = append(got, string(kv.Key))
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("%s: got keys %v, want %v", c.name, got, c.want)
+			}
 		}
 	})
 

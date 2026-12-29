@@ -357,6 +357,29 @@
         ]
       }
     },
+    "txnGetRevisionFilters": {
+      "table": "conformance-core",
+      "key": "pref/",
+      "options": {
+        "prefix": true,
+        "keysOnly": true,
+        "limit": 3,
+        "minModRevision": 41,
+        "maxModRevision": 97,
+        "minCreateRevision": 5,
+        "maxCreateRevision": 90
+      },
+      "expectedRequest": {
+        "rangeEnd": "pref0",
+        "limit": 3,
+        "keysOnly": true,
+        "countOnly": false,
+        "minModRevision": 41,
+        "maxModRevision": 97,
+        "minCreateRevision": 5,
+        "maxCreateRevision": 90
+      }
+    },
     "txnCompareTargets": {
       "table": "locks",
       "cases": [
