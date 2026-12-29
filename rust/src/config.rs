@@ -92,12 +92,21 @@ impl PemSource {
 /// server.
 ///
 /// Files are read when the client is built, which fails with [`Error::Config`] if one cannot be read or parsed.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct TlsConfig {
     pub(crate) ca: Vec<PemSource>,
     pub(crate) identity: Option<(PemSource, PemSource)>,
     pub(crate) server_name: Option<String>,
     pub(crate) insecure_skip_verify: bool,
+}
+
+impl std::fmt::Debug for TlsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsConfig")
+            .field("server_name", &self.server_name)
+            .field("insecure_skip_verify", &self.insecure_skip_verify)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TlsConfig {

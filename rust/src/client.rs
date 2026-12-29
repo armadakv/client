@@ -191,7 +191,7 @@ impl std::fmt::Debug for Client {
 }
 
 /// Builds a [`Client`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ClientBuilder {
     endpoints: Vec<String>,
     tls: Option<TlsConfig>,
@@ -204,6 +204,26 @@ pub struct ClientBuilder {
     max_send: Option<usize>,
     max_recv: Option<usize>,
     reject_old_cluster: bool,
+}
+
+impl std::fmt::Debug for ClientBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientBuilder")
+            .field("endpoints", &self.endpoints)
+            .field("tls", &self.tls)
+            .field("retry", &self.retry)
+            .field("connect_timeout", &self.connect_timeout)
+            .field(
+                "initial_connection_timeout",
+                &self.initial_connection_timeout,
+            )
+            .field("keepalive", &self.keepalive)
+            .field("auto_sync_interval", &self.auto_sync_interval)
+            .field("max_send", &self.max_send)
+            .field("max_recv", &self.max_recv)
+            .field("reject_old_cluster", &self.reject_old_cluster)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ClientBuilder {
