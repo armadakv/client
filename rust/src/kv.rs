@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::op::{Cmp, DeleteOptions, GetOptions, Op, OpKind, PutOptions, WatchOptions};
 use crate::proto::mvcc::v1 as mvcc;
 use crate::proto::regatta::v1 as pb;
-use crate::retry::{Backoff, retry};
+use crate::retry::{Backoff, retry, retry_with};
 use crate::types::{
     DeleteResponse, GetResponse, KeyValue, PutResponse, ResponseHeader, ResponseOp, TxnResponse,
     kvs,
@@ -133,9 +133,9 @@ impl Table {
                 async move { c.iterate_range(req).await.map(|r| r.into_inner()) }
             }
         };
-        let mut stream = retry(&client.inner.retry, true, &open).await?;
+        let mut backoff = Backoff::new(&client.inner.retry);
+        let mut stream = retry_with(&mut backoff, true, &open).await?;
         Ok(Box::pin(async_stream::stream! {
-            let mut backoff = Backoff::new(&client.inner.retry);
             let mut received = false;
             loop {
                 match stream.message().await {
@@ -147,7 +147,7 @@ impl Table {
                     Err(status) => {
                         if !received && let Some(wait) = backoff.next(&status, true) {
                             tokio::time::sleep(wait).await;
-                            match open().await {
+                            match retry_with(&mut backoff, true, &open).await {
                                 Ok(s) => {
                                     stream = s;
                                     continue;

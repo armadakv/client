@@ -8,28 +8,34 @@ use tonic::{Code, Status};
 
 use crate::config::RetryConfig;
 
+const CONNECT_ERRORS: [&str; 4] = [
+    "error trying to connect",
+    "tcp connect error",
+    "dns error",
+    "no connection available",
+];
+
 /// Whether the failure happened while connecting, so the request never reached a server.
+///
+/// Only the local error chain counts: the message of a status a server returned is not evidence.
 pub(crate) fn is_connect_failure(status: &Status) -> bool {
     if status.code() != Code::Unavailable {
         return false;
     }
-    let mut msg = status.message().to_string();
     let mut source = status.source();
     while let Some(e) = source {
-        msg.push(' ');
-        msg.push_str(&e.to_string());
+        if let Some(io) = e.downcast_ref::<std::io::Error>()
+            && io.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            return true;
+        }
+        let msg = e.to_string().to_lowercase();
+        if CONNECT_ERRORS.iter().any(|needle| msg.contains(needle)) {
+            return true;
+        }
         source = e.source();
     }
-    let msg = msg.to_lowercase();
-    [
-        "error trying to connect",
-        "tcp connect error",
-        "connection refused",
-        "dns error",
-        "no connection available",
-    ]
-    .iter()
-    .any(|needle| msg.contains(needle))
+    false
 }
 
 fn safe_to_retry(status: &Status, repeatable: bool) -> bool {
@@ -45,17 +51,17 @@ fn jitter(d: Duration) -> Duration {
 }
 
 /// Exponential backoff state of one call.
-pub(crate) struct Backoff<'a> {
-    cfg: &'a RetryConfig,
+pub(crate) struct Backoff {
+    cfg: RetryConfig,
     start: Instant,
     delay: Duration,
     attempt: u32,
 }
 
-impl<'a> Backoff<'a> {
-    pub(crate) fn new(cfg: &'a RetryConfig) -> Self {
+impl Backoff {
+    pub(crate) fn new(cfg: &RetryConfig) -> Self {
         Backoff {
-            cfg,
+            cfg: cfg.clone(),
             start: Instant::now(),
             delay: cfg.delay,
             attempt: 0,
@@ -84,13 +90,25 @@ impl<'a> Backoff<'a> {
 pub(crate) async fn retry<T, F, Fut>(
     cfg: &RetryConfig,
     repeatable: bool,
+    call: F,
+) -> Result<T, Status>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, Status>>,
+{
+    retry_with(&mut Backoff::new(cfg), repeatable, call).await
+}
+
+/// Like [`retry`], drawing on a backoff that other steps of the same call share.
+pub(crate) async fn retry_with<T, F, Fut>(
+    backoff: &mut Backoff,
+    repeatable: bool,
     mut call: F,
 ) -> Result<T, Status>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, Status>>,
 {
-    let mut backoff = Backoff::new(cfg);
     loop {
         match call().await {
             Ok(v) => return Ok(v),
@@ -99,5 +117,45 @@ where
                 None => return Err(status),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error as IoError, ErrorKind};
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn unavailable_with(source: impl std::error::Error + Send + Sync + 'static) -> Status {
+        let mut status = Status::unavailable("transport error");
+        status.set_source(Arc::new(source));
+        status
+    }
+
+    #[test]
+    fn a_refused_connection_is_a_connect_failure() {
+        let status = unavailable_with(IoError::from(ErrorKind::ConnectionRefused));
+        assert!(is_connect_failure(&status));
+    }
+
+    #[test]
+    fn a_reset_connection_is_not_a_connect_failure() {
+        let status = unavailable_with(IoError::from(ErrorKind::ConnectionReset));
+        assert!(!is_connect_failure(&status));
+    }
+
+    #[test]
+    fn a_server_message_is_not_evidence_of_a_connect_failure() {
+        for msg in ["connection refused", "tcp connect error", "dns error"] {
+            assert!(!is_connect_failure(&Status::unavailable(msg)), "{msg}");
+        }
+    }
+
+    #[test]
+    fn other_codes_are_never_connect_failures() {
+        let mut status = Status::internal("x");
+        status.set_source(Arc::new(IoError::from(ErrorKind::ConnectionRefused)));
+        assert!(!is_connect_failure(&status));
     }
 }

@@ -110,7 +110,7 @@ impl EndpointFactory {
 
 pub(crate) struct Inner {
     channel: Channel,
-    changes: mpsc::Sender<Change<String, Endpoint>>,
+    changes: mpsc::UnboundedSender<Change<String, Endpoint>>,
     endpoints: tokio::sync::Mutex<Vec<String>>,
     factory: EndpointFactory,
     auth: AuthInterceptor,
@@ -373,11 +373,11 @@ impl ClientBuilder {
             wait_for_connection(&seeds, timeout).await?;
         }
 
-        let (channel, changes) = Channel::balance_channel::<String>(64);
+        let (channel, balancer) = Channel::balance_channel::<String>(64);
+        let changes = forward_changes(balancer);
         for (uri, ep) in &seeds {
             changes
                 .send(Change::Insert(uri.clone(), ep.clone()))
-                .await
                 .map_err(|_| Error::InvalidArgument("channel closed".into()))?;
         }
         let client = Client {
@@ -412,21 +412,40 @@ impl ClientBuilder {
     }
 }
 
+/// Hands endpoint changes to the balancer from a task of their own.
+///
+/// The balancer only drains its bounded queue while a call is in flight, so sending to it directly would block
+/// `build` and `set_endpoints` once the queue is full. The unbounded queue in front of it never blocks.
+fn forward_changes(
+    balancer: mpsc::Sender<Change<String, Endpoint>>,
+) -> mpsc::UnboundedSender<Change<String, Endpoint>> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(change) = rx.recv().await {
+            if balancer.send(change).await.is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
 async fn wait_for_connection(seeds: &[(String, Endpoint)], timeout: Duration) -> Result<()> {
     let deadline = tokio::time::Instant::now() + timeout;
     let mut last = String::from("no connection attempt finished");
     loop {
-        for (_, ep) in seeds {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            match tokio::time::timeout(remaining, ep.connect()).await {
-                Ok(Ok(_)) => return Ok(()),
-                Ok(Err(e)) => last = describe(&e),
-                Err(_) => {
-                    return Err(Error::ConnectTimeout {
-                        timeout,
-                        cause: last,
-                    });
-                }
+        let attempts = seeds
+            .iter()
+            .map(|(_, ep)| Box::pin(async move { ep.connect().await.map_err(|e| describe(&e)) }));
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, futures_util::future::select_ok(attempts)).await {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(e)) => last = e,
+            Err(_) => {
+                return Err(Error::ConnectTimeout {
+                    timeout,
+                    cause: last,
+                });
             }
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -499,6 +518,7 @@ impl Client {
         if next.is_empty() {
             return Err(Error::NoEndpoints);
         }
+        // Nothing below awaits, so a cancelled call cannot leave `current` behind the changes it queued.
         let mut current = self.inner.endpoints.lock().await;
         let closed = || Error::InvalidArgument("channel closed".into());
         for old in current
@@ -508,7 +528,6 @@ impl Client {
             self.inner
                 .changes
                 .send(Change::Remove(old.clone()))
-                .await
                 .map_err(|_| closed())?;
         }
         for (uri, ep) in &next {
@@ -516,7 +535,6 @@ impl Client {
                 self.inner
                     .changes
                     .send(Change::Insert(uri.clone(), ep.clone()))
-                    .await
                     .map_err(|_| closed())?;
             }
         }

@@ -155,6 +155,98 @@ async fn iterate_does_not_retry_after_the_first_chunk() {
     assert_eq!(fake.recorded().len(), 1);
 }
 
+fn fast_retry(max_attempts: u32) -> RetryConfig {
+    RetryConfig {
+        max_attempts,
+        delay: std::time::Duration::from_millis(5),
+        max_delay: std::time::Duration::from_millis(20),
+        max_duration: None,
+    }
+}
+
+async fn connect_with_retry(fake: &Fake, retry: RetryConfig) -> (Client, common::Running) {
+    let server = fake.serve().await;
+    let client = Client::builder()
+        .endpoint(server.http())
+        .retry(retry)
+        .build()
+        .await
+        .unwrap();
+    (client, server)
+}
+
+#[tokio::test]
+async fn iterate_shares_one_retry_budget_across_open_and_first_chunk() {
+    let fake = Fake::with_replies(vec![
+        Reply::Err(Status::unavailable("down")),
+        Reply::Iterate(vec![], Some(Status::unavailable("still down"))),
+        Reply::Iterate(vec![chunk("a")], None),
+    ]);
+    let (client, _server) = connect_with_retry(&fake, fast_retry(1)).await;
+    let items: Vec<_> = client
+        .table("t")
+        .iterate("a")
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].as_ref().unwrap_err().code(),
+        Some(Code::Unavailable)
+    );
+    assert_eq!(
+        fake.recorded().len(),
+        2,
+        "one retry in total, not one per step"
+    );
+}
+
+#[tokio::test]
+async fn iterate_keeps_retrying_when_reopening_fails() {
+    let fake = Fake::with_replies(vec![
+        Reply::Iterate(vec![], Some(Status::unavailable("broke"))),
+        Reply::Err(Status::unavailable("down")),
+        Reply::Err(Status::unavailable("down")),
+        Reply::Iterate(vec![chunk("a")], None),
+    ]);
+    let (client, _server) = connect_with_retry(&fake, fast_retry(4)).await;
+    let items: Vec<_> = client
+        .table("t")
+        .iterate("a")
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(items.len(), 1);
+    assert!(items[0].is_ok());
+    assert_eq!(fake.recorded().len(), 4);
+}
+
+#[tokio::test]
+async fn iterate_gives_up_when_reopening_exhausts_the_retries() {
+    let fake = Fake::with_replies(vec![
+        Reply::Iterate(vec![], Some(Status::unavailable("broke"))),
+        Reply::Err(Status::unavailable("down")),
+        Reply::Err(Status::unavailable("down")),
+        Reply::Iterate(vec![chunk("a")], None),
+    ]);
+    let (client, _server) = connect_with_retry(&fake, fast_retry(2)).await;
+    let items: Vec<_> = client
+        .table("t")
+        .iterate("a")
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].as_ref().unwrap_err().code(),
+        Some(Code::Unavailable)
+    );
+    assert_eq!(fake.recorded().len(), 3);
+}
+
 #[tokio::test]
 async fn reads_are_retried_on_unavailable() {
     let fake = Fake::with_replies(vec![
@@ -190,6 +282,19 @@ async fn writes_are_not_retried_after_the_request_reached_the_server() {
     );
     // One attempt per call: the request may have been applied, so repeating it could write twice.
     assert_eq!(fake.recorded().len(), 3);
+}
+
+#[tokio::test]
+async fn a_server_message_that_mentions_a_connect_error_does_not_retry_a_write() {
+    let fake = Fake::with_replies(vec![
+        Reply::Err(Status::unavailable("tcp connect error: connection refused")),
+        Reply::Err(Status::unavailable("dns error")),
+    ]);
+    let (client, _server) = connect_with_retry(&fake, fast_retry(4)).await;
+    let t = client.table("t");
+    assert!(t.put("k", "v").await.is_err());
+    assert!(t.delete("k").await.is_err());
+    assert_eq!(fake.recorded().len(), 2, "each write was sent once");
 }
 
 #[tokio::test]

@@ -337,3 +337,89 @@ async fn message_size_limits_apply() {
     assert!(fake.recorded().is_empty(), "it never reaches the server");
     client.table("t").put("k", "small").await.unwrap();
 }
+
+async fn dead_endpoints(n: usize) -> Vec<String> {
+    let mut listeners = Vec::new();
+    for _ in 0..n {
+        listeners.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    }
+    listeners
+        .iter()
+        .map(|l| format!("http://{}", l.local_addr().unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn build_does_not_block_on_more_seeds_than_the_discovery_queue_holds() {
+    let fake = Fake::new();
+    let server = fake.serve().await;
+    let mut seeds = dead_endpoints(80).await;
+    seeds.push(server.http());
+
+    let client = tokio::time::timeout(
+        Duration::from_secs(5),
+        Client::builder().endpoints(seeds).build(),
+    )
+    .await
+    .expect("build blocked on the discovery queue")
+    .unwrap();
+
+    // Dropping the dead seeds again goes through the same queue, in order.
+    client.set_endpoints([server.http()]).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), client.table("t").get("a"))
+        .await
+        .expect("the get never reached the live endpoint")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn set_endpoints_does_not_block_on_an_idle_client() {
+    let fake = Fake::new();
+    let server = fake.serve().await;
+    let client = Client::connect(server.http()).await.unwrap();
+
+    let mut next = dead_endpoints(80).await;
+    next.push(server.http());
+    tokio::time::timeout(Duration::from_secs(1), client.set_endpoints(next.clone()))
+        .await
+        .expect("set_endpoints blocked")
+        .unwrap();
+
+    assert_eq!(client.endpoints().await, next);
+    client.set_endpoints([server.http()]).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), client.table("t").get("a"))
+        .await
+        .expect("the get never reached the live endpoint")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_stalled_seed_does_not_use_up_the_connection_timeout() {
+    let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stalled_addr = stalled.local_addr().unwrap();
+    // Accepts TCP and then never speaks TLS.
+    let held = tokio::spawn(async move {
+        let mut conns = Vec::new();
+        while let Ok((conn, _)) = stalled.accept().await {
+            conns.push(conn);
+        }
+    });
+
+    let (cert, key) = common::test_certificate();
+    let server = Fake::new().serve_tls(&cert, &key).await;
+
+    let started = Instant::now();
+    Client::builder()
+        .endpoints([format!("https://{stalled_addr}"), server.https()])
+        .tls(TlsConfig::new().ca_certificate_pem(cert))
+        .initial_connection_timeout(Duration::from_secs(10))
+        .build()
+        .await
+        .expect("the healthy seed should be used");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+    held.abort();
+}
