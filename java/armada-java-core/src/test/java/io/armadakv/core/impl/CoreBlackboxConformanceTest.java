@@ -205,6 +205,39 @@ class CoreBlackboxConformanceTest {
         assertThat(iterated).containsExactlyElementsOf(expected.minModRevisionAfterSeed());
     }
 
+    @Test
+    void txnRevisionFiltersScenario() {
+        // A transaction Get carries the same revision filters as a plain Get.
+        var scenario = fixture.scenarios().txnRevisionFilters();
+        createTable(scenario.table());
+        long watermark = 0;
+        for (BlackboxSeedKV kv : scenario.seed()) {
+            watermark = client.getKVClient().put(bytes(scenario.table()), bytes(kv.key()), bytes(kv.value())).header().getRevision();
+        }
+        assertThat(watermark).isPositive();
+        seedTable(scenario.table(), scenario.changes());
+
+        var expected = scenario.expected();
+        assertThat(txnPrefixKeys(scenario, GetOption.builder().isPrefix(true).withMinModRevision(watermark + 1).build()))
+                .containsExactlyElementsOf(expected.minModRevisionAfterSeed());
+        assertThat(txnPrefixKeys(scenario, GetOption.builder().isPrefix(true).withMaxModRevision(watermark).build()))
+                .containsExactlyElementsOf(expected.maxModRevisionAtSeed());
+        assertThat(txnPrefixKeys(scenario, GetOption.builder().isPrefix(true).withMinCreateRevision(watermark + 1).build()))
+                .containsExactlyElementsOf(expected.minCreateRevisionAfterSeed());
+        assertThat(txnPrefixKeys(scenario, GetOption.builder().isPrefix(true).withMaxCreateRevision(watermark).build()))
+                .containsExactlyElementsOf(expected.maxCreateRevisionAtSeed());
+    }
+
+    private List<String> txnPrefixKeys(BlackboxRevisionFilters scenario, GetOption option) {
+        TxnResponse response = client.getKVClient().txn(bytes(scenario.table()))
+                .Then(Op.get(bytes(scenario.prefix()), option))
+                .commit();
+        assertThat(response.responses()).hasSize(1);
+        return response.responses().get(0).getResponseRange().getKvsList().stream()
+                .map(kv -> kv.getKey().toStringUtf8())
+                .toList();
+    }
+
     private List<String> prefixKeys(BlackboxRevisionFilters scenario, GetOption option) {
         return client.getKVClient()
                 .get(bytes(scenario.table()), bytes(scenario.prefix()), option)
@@ -561,6 +594,7 @@ class CoreBlackboxConformanceTest {
             BlackboxPutGet putGet,
             BlackboxIteratePrefix iteratePrefix,
             BlackboxRevisionFilters revisionFilters,
+            BlackboxRevisionFilters txnRevisionFilters,
             BlackboxDeletePrefix deletePrefix,
             BlackboxTxnScenario txnSuccess,
             BlackboxTxnScenario txnFailure,

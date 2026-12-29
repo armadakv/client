@@ -216,6 +216,11 @@ func (op *Op) toRequestOp() *armadapb.RequestOp {
 			Limit:     op.limit,
 			KeysOnly:  op.keysOnly,
 			CountOnly: op.countOnly,
+
+			MinModRevision:    op.minModRev,
+			MaxModRevision:    op.maxModRev,
+			MinCreateRevision: op.minCreateRev,
+			MaxCreateRevision: op.maxCreateRev,
 		}
 		return &armadapb.RequestOp{Request: &armadapb.RequestOp_RequestRange{RequestRange: r}}
 	case tPut:
