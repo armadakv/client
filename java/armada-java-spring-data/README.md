@@ -1,25 +1,19 @@
-# Armada Java spring-data support
+# armada-java-spring-data
 
-## Installation
+Spring Data KeyValue support for the Armada Java client. See the [Java client README](../README.md).
 
-### Maven
-* Add the dependency using your dependency management tool.
-
-```xml
-
-<dependencies>
-    <dependency>
-        <groupId>io.armadakv</groupId>
-        <artifactId>armada-java-spring-data</artifactId>
-        <version>VERSION</version>
-    </dependency>
-</dependencies>
-```
-
-### Gradle
+## Install
 
 ```kotlin
 dependencies {
     implementation("io.armadakv:armada-java-spring-data:VERSION")
 }
+```
+
+```xml
+<dependency>
+    <groupId>io.armadakv</groupId>
+    <artifactId>armada-java-spring-data</artifactId>
+    <version>VERSION</version>
+</dependency>
 ```

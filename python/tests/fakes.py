@@ -184,7 +184,7 @@ class FakeTables(_Scripted, armada_pb2_grpc.TablesServicer):
 
 @dataclass(frozen=True)
 class TestCertificate:
-    """A self-signed CA certificate for localhost and 127.0.0.1."""
+    """A certificate and its key; ``cert_pem`` may hold the issuing chain after the leaf."""
 
     __test__ = False
 
@@ -192,33 +192,43 @@ class TestCertificate:
     key_pem: bytes
 
 
-def new_test_certificate() -> TestCertificate:
+def new_test_certificate(
+    names: tuple[str, ...] = ("localhost", "127.0.0.1", "::1"),
+    *,
+    common_name: str = "localhost",
+    ca: bool = True,
+    issuer: TestCertificate | None = None,
+) -> TestCertificate:
+    """A certificate for ``names`` (DNS names or IP addresses), self-signed unless ``issuer``
+    signs it; a signed certificate's ``cert_pem`` holds the issuer after the leaf."""
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    issuer_cert = x509.load_pem_x509_certificate(issuer.cert_pem) if issuer else None
+    issuer_key: Any = (
+        serialization.load_pem_private_key(issuer.key_pem, password=None) if issuer else key
+    )
+    alt_names: list[x509.GeneralName] = []
+    for n in names:
+        try:
+            alt_names.append(x509.IPAddress(ipaddress.ip_address(n)))
+        except ValueError:
+            alt_names.append(x509.DNSName(n))
     now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(name)
-        .issuer_name(name)
+        .issuer_name(issuer_cert.subject if issuer_cert else name)
         .public_key(key.public_key())
-        .serial_number(1)
+        .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(hours=1))
         .not_valid_after(now + datetime.timedelta(days=1))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-        .add_extension(
-            x509.SubjectAlternativeName(
-                [
-                    x509.DNSName("localhost"),
-                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
-                    x509.IPAddress(ipaddress.ip_address("::1")),
-                ]
-            ),
-            critical=False,
-        )
-        .sign(key, hashes.SHA256())
+        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
     )
+    if alt_names:
+        builder = builder.add_extension(x509.SubjectAlternativeName(alt_names), critical=False)
+    cert = builder.sign(issuer_key, hashes.SHA256())
     return TestCertificate(
-        cert.public_bytes(serialization.Encoding.PEM),
+        cert.public_bytes(serialization.Encoding.PEM) + (issuer.cert_pem if issuer else b""),
         key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.TraditionalOpenSSL,
@@ -238,6 +248,8 @@ class FakeServer:
         cluster: FakeCluster | None = None,
         tables: FakeTables | None = None,
         certificate: TestCertificate | None = None,
+        client_ca: TestCertificate | None = None,
+        port: int = 0,
     ) -> None:
         self.kv = kv or FakeKV()
         self.watch = watch or FakeWatch()
@@ -250,10 +262,14 @@ class FakeServer:
         armada_pb2_grpc.add_ClusterServicer_to_server(self.cluster, self._server)
         armada_pb2_grpc.add_TablesServicer_to_server(self.tables, self._server)
         if certificate is None:
-            port = self._server.add_insecure_port("127.0.0.1:0")
+            port = self._server.add_insecure_port(f"127.0.0.1:{port}")
         else:
-            creds = grpc.ssl_server_credentials([(certificate.key_pem, certificate.cert_pem)])
-            port = self._server.add_secure_port("127.0.0.1:0", creds)
+            creds = grpc.ssl_server_credentials(
+                [(certificate.key_pem, certificate.cert_pem)],
+                root_certificates=client_ca.cert_pem if client_ca else None,
+                require_client_auth=client_ca is not None,
+            )
+            port = self._server.add_secure_port(f"127.0.0.1:{port}", creds)
         self.address = f"127.0.0.1:{port}"
 
     @property

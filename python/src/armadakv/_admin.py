@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -42,12 +43,15 @@ class ClusterMixin:
     async def status(self, endpoint: str, *, timeout: float | None = None) -> StatusResponse:
         """Get the status of one endpoint, over a connection of its own."""
         tr = self._transport
-        conn = tr.dial(endpoint)
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
+        conn = await tr.dial(endpoint, timeout)
+        remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
         try:
             resp = await armada_pb2_grpc.ClusterStub(conn.channel).Status(
                 armada_pb2.StatusRequest(config=True),
                 metadata=tr.metadata(conn),
-                **tr.call_kwargs(timeout),
+                **tr.call_kwargs(remaining),
             )
         finally:
             await tr.release(conn)

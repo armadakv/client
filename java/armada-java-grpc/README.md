@@ -1,25 +1,19 @@
-# Armada Java gRPC stub
+# armada-java-grpc
 
-## Installation
+The gRPC stubs generated from the Armada protocol contract. See the [Java client README](../README.md).
 
-### Maven
-* Add the dependency using your dependency management tool.
-
-```xml
-
-<dependencies>
-    <dependency>
-        <groupId>io.armadakv</groupId>
-        <artifactId>armada-java-grpc</artifactId>
-        <version>VERSION</version>
-    </dependency>
-</dependencies>
-```
-
-### Gradle
+## Install
 
 ```kotlin
 dependencies {
     implementation("io.armadakv:armada-java-grpc:VERSION")
 }
+```
+
+```xml
+<dependency>
+    <groupId>io.armadakv</groupId>
+    <artifactId>armada-java-grpc</artifactId>
+    <version>VERSION</version>
+</dependency>
 ```

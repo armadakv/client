@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 import random
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING
 
 import grpc
@@ -67,7 +67,7 @@ class WatchMixin:
 
     def watch(
         self, table: str, key: Bytes = b"", **options: Unpack[WatchOptions]
-    ) -> AsyncIterator[WatchResponse]:
+    ) -> AsyncGenerator[WatchResponse, None]:
         """Watch a key, or a range of keys, of a table.
 
         Without ``start_revision`` only changes after the watch is created are delivered;
@@ -123,7 +123,7 @@ class WatchMixin:
         delivered. Returns when the stream ends cleanly and raises when it fails or the watch
         is canceled."""
         tr = self._transport
-        conn = tr.pick()
+        conn = await tr.acquire()
         stream.conn = conn
         call = armada_pb2_grpc.WatchStub(conn.channel).Watch(
             metadata=tr.metadata(conn), **tr.call_kwargs(None)
