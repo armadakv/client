@@ -21,12 +21,18 @@ class TLSConfig:
         certificate_chain: the client certificate, for servers requiring mutual TLS.
         private_key: the key of ``certificate_chain``.
         server_name: overrides the name the server certificate is verified against.
+        insecure_skip_verify: accept the server's certificate without verifying it, for
+            development servers with a self-signed certificate. The connection is open to
+            man-in-the-middle attacks. ``root_certificates`` and ``server_name`` are ignored.
+            The client fetches the certificate when it first connects to an endpoint and
+            trusts only that one; restart the client after the server's certificate changes.
     """
 
     root_certificates: bytes | None = None
     certificate_chain: bytes | None = None
     private_key: bytes | None = None
     server_name: str | None = None
+    insecure_skip_verify: bool = False
 
     def __post_init__(self) -> None:
         if (self.certificate_chain is None) != (self.private_key is None):
@@ -41,13 +47,16 @@ class TLSConfig:
         cert_file: str | Path | None = None,
         key_file: str | Path | None = None,
         server_name: str | None = None,
+        insecure_skip_verify: bool = False,
     ) -> TLSConfig:
         """Read the PEM files; raises :class:`OSError` when one cannot be read."""
 
         def read(path: str | Path | None) -> bytes | None:
             return None if path is None else Path(path).read_bytes()
 
-        return cls(read(ca_file), read(cert_file), read(key_file), server_name)
+        return cls(
+            read(ca_file), read(cert_file), read(key_file), server_name, insecure_skip_verify
+        )
 
 
 @dataclass(frozen=True, slots=True)

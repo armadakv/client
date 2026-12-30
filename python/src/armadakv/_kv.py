@@ -10,7 +10,7 @@ import grpc
 import grpc.aio
 
 from ._proto import armada_pb2_grpc
-from ._transport import Transport, retired_error
+from ._transport import Transport, _Conn, retired_error
 from .models import (
     DeleteResponse,
     GetResponse,
@@ -141,7 +141,7 @@ class KVMixin:
         *,
         timeout: float | None = None,
         **options: Unpack[ReadOptions],
-    ) -> AsyncIterator[GetResponse]:
+    ) -> AsyncGenerator[GetResponse, None]:
         """Stream a range of keys in chunks; use it for results larger than 4 MiB.
 
         The options are those of :meth:`get`. The request is sent on the first iteration. The
@@ -165,26 +165,30 @@ class KVMixin:
         deadline = None if timeout is None else started + timeout
         retries = 0
         while True:
-            conn = tr.pick()
+            conn: _Conn | None = None
+            call: Any = None
             remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
-            call = armada_pb2_grpc.KVStub(conn.channel).IterateRange(
-                request, metadata=tr.metadata(conn), **tr.call_kwargs(remaining)
-            )
             received = False
             try:
+                conn = await tr.acquire(remaining)
+                remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
+                call = armada_pb2_grpc.KVStub(conn.channel).IterateRange(
+                    request, metadata=tr.metadata(conn), **tr.call_kwargs(remaining)
+                )
                 async for resp in call:
                     received = True
                     yield GetResponse._from_proto(resp)
                 return
             except asyncio.CancelledError as cancel:
-                if not tr.cancelled_by_retirement(conn):
+                if conn is None or not tr.cancelled_by_retirement(conn):
                     raise
                 err = retired_error()
                 err.__cause__ = cancel
             except grpc.aio.AioRpcError as rpc_err:
                 err = rpc_err
             finally:
-                call.cancel()
+                if call is not None:
+                    call.cancel()
             # Only a stream that failed before delivering anything is safe to start again.
             if received or err.code() != grpc.StatusCode.UNAVAILABLE:
                 raise err
@@ -312,9 +316,9 @@ class Table:
 
     def iterate(
         self, key: Bytes = b"", *, timeout: float | None = None, **options: Unpack[ReadOptions]
-    ) -> AsyncIterator[GetResponse]:
+    ) -> AsyncGenerator[GetResponse, None]:
         """See :meth:`armadakv.Client.iterate`."""
-        it: AsyncIterator[GetResponse] = self._client.iterate(
+        it: AsyncGenerator[GetResponse, None] = self._client.iterate(
             self.name, key, timeout=timeout, **options
         )
         return it
@@ -333,7 +337,7 @@ class Table:
 
     def watch(
         self, key: Bytes = b"", **options: Unpack[WatchOptions]
-    ) -> AsyncIterator[WatchResponse]:
+    ) -> AsyncGenerator[WatchResponse, None]:
         """See :meth:`armadakv.Client.watch`."""
-        it: AsyncIterator[WatchResponse] = self._client.watch(self.name, key, **options)
+        it: AsyncGenerator[WatchResponse, None] = self._client.watch(self.name, key, **options)
         return it

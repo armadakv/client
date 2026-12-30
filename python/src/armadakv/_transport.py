@@ -14,6 +14,7 @@ import grpc
 import grpc.aio
 
 from ._endpoint import Credentials, Endpoint, translate_endpoint
+from ._pin import Pin, check_target, fetch_pin
 from ._version import __version__
 from .config import RetryConfig, TLSConfig
 from .errors import NoAvailableEndpointsError, TokenRequiresTLSError
@@ -35,16 +36,29 @@ DEFAULT_MAX_SEND_MESSAGE_SIZE = 2 * 1024 * 1024
 DEFAULT_MAX_RECEIVE_MESSAGE_SIZE = -1
 #: How long calls in flight on a channel that was dropped from the endpoints may finish.
 RETIRED_GRACE = 5.0
+#: How soon a certificate to pin is fetched again after a failure, doubling up to the maximum.
+_PIN_RETRY = 0.1
+_PIN_RETRY_MAX = 1.0
 
 
 def retired_error() -> grpc.aio.AioRpcError:
+    return _unavailable("endpoint was removed while the call was in flight")
+
+
+def _rpc_error(code: grpc.StatusCode, details: str) -> grpc.aio.AioRpcError:
     return grpc.aio.AioRpcError(
-        grpc.StatusCode.UNAVAILABLE,
-        grpc.aio.Metadata(),
-        grpc.aio.Metadata(),
-        details="endpoint was removed while the call was in flight",
-        debug_error_string=None,
+        code, grpc.aio.Metadata(), grpc.aio.Metadata(), details=details, debug_error_string=None
     )
+
+
+def _unavailable(details: str) -> grpc.aio.AioRpcError:
+    return _rpc_error(grpc.StatusCode.UNAVAILABLE, details)
+
+
+def _retrieve(task: asyncio.Task[Any]) -> None:
+    """Mark a task's exception as retrieved, for tasks whose waiters may all have left."""
+    if not task.cancelled():
+        task.exception()
 
 
 def _cancel_requests() -> int:
@@ -94,7 +108,8 @@ class Transport:
         self._retry = retry
         self._wait_for_ready = wait_for_ready
         self._creds: grpc.ChannelCredentials | None = None
-        if tls is not None:
+        self._skip_verify = tls is not None and tls.insecure_skip_verify
+        if tls is not None and not self._skip_verify:
             self._creds = grpc.ssl_channel_credentials(
                 root_certificates=tls.root_certificates,
                 private_key=tls.private_key,
@@ -130,6 +145,7 @@ class Transport:
         self._retired: list[_Conn] = []
         self._closers: set[asyncio.Task[Any]] = set()
         self._dialed: set[_Conn] = set()
+        self._pins: dict[str, asyncio.Task[Pin]] = {}
         self.set_endpoints(endpoints)
 
     # -- endpoints --------------------------------------------------------------------------
@@ -144,13 +160,21 @@ class Transport:
         eps = [ep for ep in endpoints if ep]
         if not eps:
             raise NoAvailableEndpointsError
-        if self._token:
-            for ep in eps:
-                if not self._is_secure(translate_endpoint(ep)):
-                    raise TokenRequiresTLSError(ep)
+        for ep in eps:
+            self._check_endpoint(ep)
         self._endpoints = eps
         for ep in [ep for ep in self._conns if ep not in eps]:
             self._discard(self._conns.pop(ep))
+        for ep in [ep for ep in self._pins if ep not in eps]:
+            del self._pins[ep]
+
+    def _check_endpoint(self, endpoint: str) -> None:
+        ep = translate_endpoint(endpoint)
+        secure = self._is_secure(ep)
+        if self._token and not secure:
+            raise TokenRequiresTLSError(endpoint)
+        if self._skip_verify and secure:
+            check_target(ep)
 
     def _is_secure(self, endpoint: Endpoint) -> bool:
         if endpoint.credentials is Credentials.DROP:
@@ -189,42 +213,149 @@ class Transport:
         ``conn.forced``; a cancellation before that is the caller's, on every Python version."""
         return conn.forced and not self._closed and _cancel_requests() == 0
 
-    def _connect(self, endpoint: str) -> _Conn:
+    def _needs_pin(self, endpoint: str) -> bool:
+        return self._skip_verify and self._is_secure(translate_endpoint(endpoint))
+
+    async def _fetch_pin(self, endpoint: str, timeout: float | None) -> Pin:
+        tls = self._tls
+        identity = (
+            (tls.certificate_chain, tls.private_key)
+            if tls is not None and tls.certificate_chain is not None and tls.private_key is not None
+            else None
+        )
+        try:
+            return await fetch_pin(translate_endpoint(endpoint), timeout, identity)
+        except (OSError, ValueError, asyncio.TimeoutError) as err:  # ssl.SSLError is an OSError
+            reason = str(err) or type(err).__name__
+            raise _unavailable(
+                f"cannot fetch the server certificate of {endpoint}: {reason}"
+            ) from err
+
+    async def _wait_pin(
+        self, fetch: asyncio.Task[Pin], endpoint: str, timeout: float | None
+    ) -> Pin:
+        """Wait for a certificate fetch within ``timeout``, without canceling the fetch."""
+        try:
+            return await asyncio.wait_for(asyncio.shield(fetch), timeout)
+        except asyncio.TimeoutError:
+            raise _rpc_error(
+                grpc.StatusCode.DEADLINE_EXCEEDED,
+                f"deadline exceeded while fetching the server certificate of {endpoint}",
+            ) from None
+        except asyncio.CancelledError:
+            if fetch.cancelled() and _cancel_requests() == 0:  # cancelled by close()
+                raise RuntimeError("armadakv: client is closed") from None
+            raise
+
+    async def _pin(self, endpoint: str, timeout: float | None) -> Pin:
+        """The pinned certificate of a configured endpoint.
+
+        Concurrent calls share one fetch, which runs under its own limit; each call waits for it
+        within its own timeout.
+        """
+        fetch = self._pins.get(endpoint)
+        if fetch is None:
+            fetch = self._pins[endpoint] = self.spawn(self._fetch_pin(endpoint, None))
+            fetch.add_done_callback(_retrieve)
+        try:
+            return await self._wait_pin(fetch, endpoint, timeout)
+        except grpc.aio.AioRpcError:
+            failed = fetch.done() and not fetch.cancelled() and fetch.exception() is not None
+            if failed and self._pins.get(endpoint) is fetch:
+                del self._pins[endpoint]  # fetch again on the next call
+            raise
+
+    def _connect(self, endpoint: str, pin: Pin | None = None) -> _Conn:
         ep = translate_endpoint(endpoint)
         secure = self._is_secure(ep)
         options = list(self._options)
         server_name = self._tls.server_name if self._tls and self._tls.server_name else None
         if server_name is None and ep.target.startswith("unix"):
             server_name = ep.server_name
+        if pin is not None:
+            server_name = pin.name
         if secure and server_name:
             options.append(("grpc.ssl_target_name_override", server_name))
         if secure:
-            creds = self._creds or grpc.ssl_channel_credentials()
+            if pin is not None:
+                assert self._tls is not None
+                creds = grpc.ssl_channel_credentials(
+                    root_certificates=pin.root,
+                    private_key=self._tls.private_key,
+                    certificate_chain=self._tls.certificate_chain,
+                )
+            else:
+                creds = self._creds or grpc.ssl_channel_credentials()
             channel = grpc.aio.secure_channel(ep.target, creds, options=options)
         else:
             channel = grpc.aio.insecure_channel(ep.target, options=options)
         return _Conn(endpoint, channel, secure)
 
-    def pick(self) -> _Conn:
-        """The connection of the next endpoint, round robin."""
+    def _check_open(self) -> None:
         if self._closed:
             raise RuntimeError("armadakv: client is closed")
+
+    async def acquire(self, timeout: float | None = None) -> _Conn:
+        """The connection of the next endpoint, round robin.
+
+        With ``wait_for_ready``, a certificate to pin that cannot be fetched yet is fetched again
+        until ``timeout``, as a channel waits for its endpoint.
+
+        Raises:
+            grpc.aio.AioRpcError: ``UNAVAILABLE`` when the certificate to pin cannot be fetched,
+                ``DEADLINE_EXCEEDED`` when ``timeout`` passes first.
+        """
+        self._check_open()
         eps = self._endpoints
         endpoint = eps[self._next % len(eps)]
         self._next += 1
+        if not self._wait_for_ready:
+            return await self._conn_for(endpoint, timeout)
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
+        delay = _PIN_RETRY
+        while True:
+            remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
+            try:
+                return await self._conn_for(endpoint, remaining)
+            except grpc.aio.AioRpcError as err:
+                if err.code() != grpc.StatusCode.UNAVAILABLE:
+                    raise
+            wait = delay if deadline is None else min(delay, max(deadline - loop.time(), 0.0))
+            await asyncio.sleep(wait)
+            delay = min(delay * 2, _PIN_RETRY_MAX)
+
+    async def _conn_for(self, endpoint: str, timeout: float | None) -> _Conn:
+        conn = self._conns.get(endpoint)
+        if conn is not None:
+            return conn
+        pin = await self._pin(endpoint, timeout) if self._needs_pin(endpoint) else None
+        self._check_open()
         conn = self._conns.get(endpoint)
         if conn is None:
-            conn = self._conns[endpoint] = self._connect(endpoint)
+            conn = self._connect(endpoint, pin)
+            if endpoint in self._endpoints:
+                self._conns[endpoint] = conn
+            else:  # dropped from the endpoints while its certificate was fetched
+                self._discard(conn)
         return conn
 
-    def dial(self, endpoint: str) -> _Conn:
+    async def dial(self, endpoint: str, timeout: float | None = None) -> _Conn:
         """A separate connection to one endpoint; the caller hands it to :meth:`release`."""
-        if self._closed:
-            raise RuntimeError("armadakv: client is closed")
-        ep = translate_endpoint(endpoint)
-        if self._token and not self._is_secure(ep):
-            raise TokenRequiresTLSError(endpoint)
-        conn = self._connect(endpoint)
+        self._check_open()
+        self._check_endpoint(endpoint)
+        pin = None
+        if self._needs_pin(endpoint) and endpoint in self._endpoints:
+            pin = await self._pin(endpoint, timeout)  # the certificate pinned for this endpoint
+        elif self._needs_pin(endpoint):
+            fetch = self.spawn(self._fetch_pin(endpoint, timeout))
+            fetch.add_done_callback(_retrieve)
+            try:
+                pin = await self._wait_pin(fetch, endpoint, timeout)
+            finally:
+                fetch.cancel()
+        self._check_open()
+        conn = self._connect(endpoint, pin)
         self._dialed.add(conn)
         return conn
 
@@ -281,15 +412,17 @@ class Transport:
         deadline = None if timeout is None else started + timeout
         retries = 0
         while True:
-            conn = self.pick()
-            rpc = getattr(stub_factory(conn.channel), method)
+            conn: _Conn | None = None
             remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
             try:
+                conn = await self.acquire(remaining)
+                remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
+                rpc = getattr(stub_factory(conn.channel), method)
                 return await rpc(
                     request, metadata=self.metadata(conn), **self.call_kwargs(remaining)
                 )
             except asyncio.CancelledError as cancel:
-                if not self.cancelled_by_retirement(conn):
+                if conn is None or not self.cancelled_by_retirement(conn):
                     raise
                 err = retired_error()
                 err.__cause__ = cancel
@@ -303,7 +436,7 @@ class Transport:
             logger.warning(
                 "retrying %s on another endpoint after %s: %s (attempt %d)",
                 method,
-                conn.endpoint,
+                conn.endpoint if conn is not None else "a connection failure",
                 err.details(),
                 retries + 1,
             )
@@ -318,22 +451,49 @@ class Transport:
         Raises:
             TimeoutError: no connection became ready within ``timeout`` seconds.
         """
-        conns = [self.pick() for _ in self._endpoints]
-        ready = [asyncio.ensure_future(c.channel.channel_ready()) for c in conns]
+        self._check_open()
+        last: dict[str, str] = {}
+
+        async def ready(endpoint: str) -> None:
+            while True:
+                try:
+                    conn = await self._conn_for(endpoint, None)
+                except grpc.aio.AioRpcError as err:  # the certificate to pin is not there yet
+                    last[endpoint] = err.details() or ""
+                    await asyncio.sleep(_PIN_RETRY)
+                    continue
+                await conn.channel.channel_ready()
+                return
+
+        endpoints = list(self._endpoints)
+        ready_tasks = [asyncio.ensure_future(ready(ep)) for ep in endpoints]
         try:
             done, _ = await asyncio.wait(
-                ready, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                ready_tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
             if not done:
-                states = ", ".join(f"{c.endpoint}: {c.channel.get_state().name}" for c in conns)
+
+                def state(endpoint: str) -> str:
+                    conn = self._conns.get(endpoint)
+                    if conn is not None:
+                        return conn.channel.get_state().name
+                    return last.get(endpoint, "connecting")
+
+                states = ", ".join(f"{ep}: {state(ep)}" for ep in endpoints)
                 raise TimeoutError(
                     f"armadakv: connection did not become ready within {timeout}s "
                     f"(last state: {states})"
                 )
+            # A readiness task that ended with an error, e.g. because close() canceled its
+            # certificate fetch, is not a ready connection.
+            self._check_open()
+            failed = [t.exception() for t in done if t.cancelled() or t.exception() is not None]
+            if len(failed) == len(done) and (err := next(iter(failed))) is not None:
+                raise err
         finally:
-            for task in ready:
+            for task in ready_tasks:
                 task.cancel()
-            await asyncio.gather(*ready, return_exceptions=True)
+            await asyncio.gather(*ready_tasks, return_exceptions=True)
 
     def spawn(self, coro: Any) -> asyncio.Task[Any]:
         """Run a background task owned by the transport; cancelled on close."""
@@ -350,6 +510,7 @@ class Transport:
             return
         self._closed = True
         tasks = [*self._background, *self._closers]
+        self._pins = {}
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
