@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "armadakv"
 # Tracks the repo-wide version (see java/gradle.properties); -SNAPSHOT is spelled .dev0 here.
-version = "0.4.0"
+version = "0.5.0.dev0"
 description = "Asyncio Python client for the Armada key-value store"
 readme = "README.md"
 license = "MIT"
