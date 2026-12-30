@@ -1,26 +1,20 @@
-# Armada Java testing support
+# armada-java-test
 
-## Installation
+JUnit and Testcontainers helpers for tests against Armada. See the [Java client README](../README.md).
 
-### Maven
-* Add the dependency using your dependency management tool.
-
-```xml
-
-<dependencies>
-    <dependency>
-        <groupId>io.armadakv</groupId>
-        <artifactId>armada-java-test</artifactId>
-        <version>VERSION</version>
-        <scope>test</scope>
-    </dependency>
-</dependencies>
-```
-
-### Gradle
+## Install
 
 ```kotlin
 dependencies {
     testImplementation("io.armadakv:armada-java-test:VERSION")
 }
+```
+
+```xml
+<dependency>
+    <groupId>io.armadakv</groupId>
+    <artifactId>armada-java-test</artifactId>
+    <version>VERSION</version>
+    <scope>test</scope>
+</dependency>
 ```

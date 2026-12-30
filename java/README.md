@@ -1,34 +1,86 @@
 # Armada Java client
 
-This directory contains the migrated JVM SDK for the Armada client monorepo.
+The Java client for Armada.
 
-The JVM build now uses Armada naming throughout:
+- Coordinates: `io.armadakv:armada-java-core`; the other modules are listed under [Modules](#modules)
+- Requires: Java 17 or newer
 
-- `armada-java-grpc`
-- `armada-java-core`
-- `armada-java-spring-data`
-- `armada-java-test`
+The protobuf stubs in `armada-java-grpc` are generated from the contract vendored in `../api/proto` during the Gradle
+build. The wire package keeps its legacy `regatta.v1` name for compatibility.
 
-The published coordinates are now rooted at `io.armadakv`, with `armada-java-*` artifact names for the JVM modules. The hand-written Java sources live under `io.armadakv.*`, while generated protobuf stubs follow the upstream `armada.v1`/`regatta.v1` contract shape from `api/proto`.
+## Install
+
+Releases are on Maven Central; snapshots of `main` are on GitHub Packages (see
+[docs/releasing.md](../docs/releasing.md)).
+
+```kotlin
+dependencies {
+    implementation("io.armadakv:armada-java-core:VERSION")
+}
+```
+
+```xml
+<dependency>
+    <groupId>io.armadakv</groupId>
+    <artifactId>armada-java-core</artifactId>
+    <version>VERSION</version>
+</dependency>
+```
+
+## Example
+
+```java
+try (Client client = Client.builder().target("http://127.0.0.1:8443").build()) {
+    client.getTablesClient().createTable("armada-test");
+
+    KV kv = client.getKVClient();
+    ByteSequence table = ByteSequence.fromUtf8String("armada-test");
+    kv.put(table, ByteSequence.fromUtf8String("foo"), ByteSequence.fromUtf8String("bar"));
+
+    GetResponse resp = kv.get(table, ByteSequence.fromUtf8String("foo"));
+    KeyValue first = resp.kvs().get(0);
+    System.out.println(first.key() + " " + first.value() + " " + resp.header().getRevision());
+}
+```
+
+Calls block. `GetOption`, `PutOption`, `DeleteOption`, `TxnOption` and `TableOption` take a `withTimeout` deadline.
 
 ## Connecting
 
+The transport follows the target scheme:
+
+| Target | Transport |
+|---|---|
+| `http://host:port` | plaintext |
+| `https://host:port`, `ip://host1:8443,host2:8443` and other targets | TLS |
+
+- `ClientBuilder.negotiationType(...)` overrides the scheme, for example `NegotiationType.PLAINTEXT` for a plaintext
+  `ip://` target.
+- `ClientBuilder.sslFactory(...)` sets the trust and key material as an
+  [sslcontext-kickstart](https://github.com/Hakky54/sslcontext-kickstart) `SSLFactory`; it applies whenever the
+  connection negotiates TLS.
+- An `SSLFactory` with unsafe trust material skips verification of the server certificate, for development servers
+  with a self-signed certificate. The connection is then open to man-in-the-middle attacks.
+
 ```java
 Client client = Client.builder()
-        .target("https://armada.example.com:8443")
+        .target("https://127.0.0.1:8443")
+        .sslFactory(SSLFactory.builder().withUnsafeTrustMaterial().withUnsafeHostnameVerifier().build())
         .build();
 ```
 
-The negotiation type follows the target scheme: an `http://` target connects in plaintext, every other target
-(`https://`, `ip://host1:8443,host2:8443`, ...) negotiates TLS. `ClientBuilder.negotiationType(...)` overrides it,
-for example `NegotiationType.PLAINTEXT` for a plaintext `ip://` target. `ClientBuilder.sslFactory(...)` configures
-the TLS trust and key material and applies whenever the connection negotiates TLS.
+## Retries
+
+`ClientBuilder.retry(RetryConfig)` configures retries: `RetryConfig.DEFAULT` retries four times, backing off from
+50 ms to 1 s, and `RetryConfig.NO_RETRY` disables them. Reads (`get`, read-only transactions, `memberList`,
+`listTables`) are retried on `UNAVAILABLE`, serializable reads on any error. Writes (`put`, `delete`, transactions
+that write, `createTable`, `deleteTable`) are never retried, since a failed attempt may have been applied.
 
 ## Tables API token
 
 An Armada server started with `--tables.token=<token>` requires the token for the Tables API (`createTable`,
 `deleteTable`, `listTables`). `ClientBuilder.token(...)` sends it as `authorization: Bearer <token>` metadata with
-every call; the KV, Watch and Cluster APIs ignore it.
+every RPC; the KV, Watch and Cluster APIs ignore it. A `null` or empty token sends nothing.
 
 ```java
 Client client = Client.builder()
@@ -37,21 +89,52 @@ Client client = Client.builder()
         .build();
 ```
 
-Like `arctl --token`, the token is only sent over TLS: `build()` throws `IllegalStateException` when the connection
+Like `arctl --token`, the token is only sent over TLS. `build()` throws `IllegalStateException` when the connection
 would be plaintext (an `http://` target, or an explicit plaintext negotiation type), and a call over a connection that
-is not secure fails with `UNAUTHENTICATED` without sending the token. A `null` or empty token sends nothing.
+is not secure fails with `UNAUTHENTICATED` without sending the token.
 
-## Reads
+## Reads and deletes
 
-`KV.get` returns at most `GetOption.withLimit` keys (0 means no limit) and a single response is capped at ~4MiB.
-`GetResponse.more()` is `true` when the range holds more keys than were returned; continue the read from the key
-after the last one returned, or use `KV.iterate`.
+`KV.get` and `KV.iterate` always read the latest revision and return keys in key order. `GetOption` selects the range
+(`withRange`, `isPrefix`) and filters it (`withLimit`, `withSerializable`, `withKeysOnly`, `withCountOnly` and the
+inclusive revision bounds `withMinModRevision`, `withMaxModRevision`, `withMinCreateRevision` and
+`withMaxCreateRevision`; 0 is unbounded, and `withMinModRevision(watermark + 1)` fetches only the keys changed since a
+previous read). There is no read revision option, since the server has no historical reads.
+
+A single `KV.get` response is capped at 4 MiB. `GetResponse.more()` is `true` when the range holds more keys than were
+returned; continue from the key after the last one returned, or use `KV.iterate`, which returns the range as a
+`Stream<GetResponse>` of chunks and throws `StatusRuntimeException` when the stream fails.
+
+`DeleteResponse.deleted()` is only filled in when the request sets `DeleteOption.withCount(true)` or
+`withPrevKV(true)`; otherwise it is 0 even when keys were deleted.
+
+## Watch
+
+`Watch.watch` returns a `Watcher`, a blocking iterator of changes, which ends when it is closed or the watch fails.
+It resumes on a new stream after a transient failure, without skipping or repeating events, and delivers only
+complete revisions.
+
+```java
+WatchOption option = WatchOption.builder().isPrefix(true).withPrevKV().build();
+try (Watch.Watcher watcher = client.getWatchClient().watch(table, ByteSequence.fromUtf8String("foo/"), option)) {
+    while (watcher.hasNext()) {
+        for (WatchEvent ev : watcher.next().events()) {
+            System.out.println(ev.type() + " " + ev.kv().key() + " " + ev.kv().modRevision());
+        }
+    }
+}
+```
+
+`withStartRevision(rev)` replays changes from `rev` (without it only later changes are delivered),
+`withProgressNotify()` also delivers responses without events (`WatchResponse.isProgressNotify()`), and `withNoPut()`
+/ `withNoDelete()` drop one kind of event. The watcher throws `CompactedException` (`getCompactRevision()`) when the
+start revision is no longer available, and `WatchException` (`getCancelReason()`) when the server cancels or refuses
+the watch.
 
 ## Transactions
 
-`KV.txn(table)` applies the `Then` operations if every `If` predicate holds and the `Else` operations otherwise.
-A `Cmp` compares the stored field of a key (left) to the operand of its `CmpTarget` (right):
-`CmpTarget.value(bytes)`, `CmpTarget.createRevision(long)` or `CmpTarget.modRevision(long)`. A missing key has
+A transaction applies the `Then` operations if every `If` comparison holds and the `Else` operations otherwise.
+A `Cmp` compares the stored field of a key (left) to the operand of its `CmpTarget` (right); a missing key has
 revision 0.
 
 ```java
@@ -78,21 +161,32 @@ kv.txn(table).If(Cmp.exists(key)).commit();
 kv.txn(table).If(Cmp.exists(prefix, OptionsUtil.prefixEndOf(prefix))).commit();
 ```
 
-`new Cmp(key, rangeEnd, op, target)` compares every live key in `[key, rangeEnd)` and holds only if each matches; pass
-`OptionsUtil.prefixEndOf(prefix)` as the range end for a prefix. An empty range compares revisions against 0, and
-value comparisons and existence checks on it fail. `TxnResponse.succeeded()` reports which branch ran.
+- `CmpTarget.value(bytes)`, `CmpTarget.createRevision(long)` and `CmpTarget.modRevision(long)` are the operands;
+  `Cmp.Op` is `EQUAL`, `NOT_EQUAL`, `GREATER` or `LESS`.
+- `Cmp.exists(key)` is an existence check: it holds when the key, or at least one key of the range, exists.
+- `new Cmp(key, rangeEnd, op, target)` compares every live key in `[key, rangeEnd)` and holds only if each matches;
+  pass `OptionsUtil.prefixEndOf(prefix)` as the range end for a prefix. An empty range compares revisions against 0,
+  and value comparisons and existence checks on it fail.
+- `TxnResponse.succeeded()` reports which branch ran.
 
-## Local checks
+## Modules
 
-Run these from the repository root (or drop `-p java` inside `java/`):
+- [`armada-java-core`](armada-java-core): the client
+- [`armada-java-spring-data`](armada-java-spring-data): Spring Data KeyValue support
+- [`armada-java-test`](armada-java-test): JUnit and Testcontainers helpers for tests against Armada
+- [`armada-java-grpc`](armada-java-grpc): the generated gRPC stubs
+
+## Development
 
 ```bash
-./java/gradlew -p java check -x test
-./java/gradlew -p java test
+make check-java                            # Gradle checks and tests (from the repository root)
+./java/gradlew -p java test                # the tests alone
 ```
 
-The black-box conformance suites (`CoreBlackboxConformanceTest`, `CoreBlackboxTlsTest`) start Armada containers and are
-skipped unless `ARMADA_BLACKBOX=1` is set and Docker is available. `make conformance-blackbox` sets the flag:
+The shared conformance scenarios in `../conformance/fixtures/core-sdk.json` run in `CoreConformanceTest` against an
+in-process fake server. The black-box scenarios in `../conformance/fixtures/blackbox-core.json` run against real
+Armada containers (`CoreBlackboxConformanceTest`, `CoreBlackboxTlsTest`, requires Docker) only with
+`ARMADA_BLACKBOX=1`:
 
 ```bash
 ARMADA_BLACKBOX=1 ./java/gradlew -p java test

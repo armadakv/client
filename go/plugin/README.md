@@ -1,36 +1,26 @@
-Plugins
----
+# Plugins
 
-This directory contains plug-in support for external libraries to use with a `Client`.
+Optional modules for the Go client. Each is its own Go module, released with the client at the same version.
 
-<pre>
-<a href="./">plugin</a> — you are here
-├── <a href="./arprom">arprom</a> — plug-in Prometheus metrics for KV calls and watches
-├── <a href="./arotel">arotel</a> — plug-in OpenTelemetry tracing for KV calls and watches (one span per watch)
-├── <a href="./arlogrus">arlogrus</a> — plug-in sirupsen/logrus logging lib
-└── <a href="./arzap">arzap</a> — plug-in uber-go/zap logging lib
-</pre>
+- [`arprom`](arprom): Prometheus metrics for KV calls and watches
+- [`arotel`](arotel): OpenTelemetry tracing for KV calls and watches, one span per watch
+- [`arlogrus`](arlogrus): a client logger backed by [logrus](https://github.com/sirupsen/logrus)
+- [`arzap`](arzap): a client logger backed by [zap](https://github.com/uber-go/zap)
 
-Each plugin is its own Go module, released together with the core at the same version:
-
-```
+```bash
 go get github.com/armadakv/client/go@vX.Y.Z github.com/armadakv/client/go/plugin/arotel@vX.Y.Z
 ```
 
-These plugins can be enabled by using [Client.WithHooks](https://pkg.go.dev/github.com/armadakv/client/go?utm_source=godoc#WithHooks) in your
-Go application. For example:
+`arprom` and `arotel` are hooks, passed with `client.WithHooks`; `arlogrus` and `arzap` are loggers, passed with
+`client.WithLogger`:
 
-```
-// Create the client
+```go
 c, err := client.New(
-    client.WithEndpoints("127.0.0.1:8443"),
-    client.WithLogger(client.PrintLogger{}),
-    client.WithSecureConfig(&client.SecureConfig{
-        InsecureSkipVerify: true, // Skip verification of self-signed certificate
-    }),
-    client.WithHooks(arprom.NewMetrics(), arotel.NewTracing()), // Enable arprom and arotel plugins
+	client.WithEndpoints("http://127.0.0.1:8443"),
+	client.WithHooks(arprom.NewMetrics(), arotel.NewTracing()),
+	client.WithLogger(arzap.New(zapLogger)),
 )
 if err != nil {
-    panic(err)
+	panic(err)
 }
 ```
