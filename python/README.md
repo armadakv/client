@@ -5,12 +5,17 @@ The Python client for Armada, built on `grpcio` (`grpc.aio`).
 - Package: `armadakv` (distribution and import name), typed (`py.typed`)
 - Requires: Python 3.10 or newer
 
-The protobuf stubs in `src/armadakv/_proto/` are generated from the contract vendored in `../api/proto`
-(`make generate-python-proto`). The wire package keeps its legacy `regatta.v1` name for compatibility.
+The protobuf stubs in `armadakv._proto` are generated from the Armada protocol contract vendored in the
+[repository](https://github.com/armadakv/client) and are part of the package. The wire package keeps its legacy
+`regatta.v1` name for compatibility.
 
 ## Install
 
-The package is not on PyPI yet. Install it from the repository:
+```bash
+pip install armadakv
+```
+
+The `main` branch installs from the repository:
 
 ```bash
 pip install "armadakv @ git+https://github.com/armadakv/client#subdirectory=python"
@@ -194,13 +199,16 @@ await client.delete_table("t")
 - Messages are not compressed: `grpcio` has no Snappy codec, which the Go and Java clients use by default.
 - There are no hooks or interceptors; diagnostics go through the `armadakv` logger.
 - `insecure_skip_verify` pins the certificate fetched on first connect instead of skipping verification on every
-  connection (see [Connecting](#connecting)).
+  connection (see Connecting above).
 
 ## Development
 
+The client is developed in [armadakv/client](https://github.com/armadakv/client), together with the Go, Java and Rust
+clients. From the repository root:
+
 ```bash
-make check-python                # ruff, mypy and pytest in python/.venv (from the repository root)
-make generate-python-proto       # regenerate src/armadakv/_proto with the pinned grpcio-tools
+make check-python                # ruff, mypy and pytest in python/.venv
+make generate-python-proto       # regenerate python/src/armadakv/_proto with the pinned grpcio-tools
 ```
 
 or directly, from `python/`:
@@ -210,7 +218,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest tests
 ```
 
-The shared conformance scenarios in `../conformance/fixtures/core-sdk.json` run in `tests/test_conformance.py` against
-an in-process fake server. The black-box scenarios in `../conformance/fixtures/blackbox-core.json` run against a real
-Armada container (`tests/test_blackbox.py`, requires Docker) only with `ARMADA_BLACKBOX=1`; `ARMADA_IMAGE` and
+The shared conformance scenarios in `conformance/fixtures/core-sdk.json` run in `tests/test_conformance.py` against an
+in-process fake server. The black-box scenarios in `conformance/fixtures/blackbox-core.json` run against a real Armada
+container (`tests/test_blackbox.py`, requires Docker) only with `ARMADA_BLACKBOX=1`; `ARMADA_IMAGE` and
 `ARMADA_IMAGE_PLATFORM` override the image and its platform.

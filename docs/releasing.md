@@ -8,6 +8,7 @@ One version `vX.Y.Z` for the whole repo. A release tags every module on the same
 | `github.com/armadakv/client/go` | `go/vX.Y.Z` | Go proxy |
 | Go plugins | `go/plugin/<name>/vX.Y.Z` | Go proxy |
 | Rust crate `armadakv` | `vX.Y.Z` | crates.io |
+| Python `armadakv` | `vX.Y.Z` | PyPI |
 
 `arotel` and `arprom` require the core at the release version; their `replace` is for local development only.
 Between releases `java/gradle.properties` holds the next `-SNAPSHOT`, which every push to `main` publishes
@@ -17,8 +18,9 @@ to GitHub Packages.
 
 1. `scripts/prepare-release.sh X.Y.Z` in a PR, then merge.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` checks the versions, tags and verifies the Go
-   modules, publishes Java to Maven Central, and publishes the Rust crate to crates.io. The Rust job copies
-   `api/proto` and `LICENSE` into `rust/` first, since a published crate cannot reach files outside its directory.
+   modules, and publishes Java to Maven Central, the Rust crate to crates.io and the Python package to PyPI. The Rust
+   and Python jobs copy the repository `LICENSE` (and Rust also `api/proto`) into their directory first, since a
+   published package cannot reach files outside it.
 3. `scripts/prepare-release.sh --next X.Y+1.0` on `main`.
 
 ## Updating the protocol

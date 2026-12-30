@@ -9,8 +9,8 @@ vendored protocol contract and the conformance tests they share.
 |---|---|---|
 | Go | `github.com/armadakv/client/go`, plugins under `github.com/armadakv/client/go/plugin/...` | [go/README.md](go/README.md) |
 | Java | `io.armadakv:armada-java-core` on Maven Central, snapshots of `main` on GitHub Packages | [java/README.md](java/README.md) |
-| Python | `armadakv`, installed from this repository (not on PyPI yet) | [python/README.md](python/README.md) |
-| Rust | `armadakv`, a git dependency on this repository (not on crates.io yet) | [rust/README.md](rust/README.md) |
+| Python | `armadakv` on PyPI | [python/README.md](python/README.md) |
+| Rust | `armadakv` on crates.io | [rust/README.md](rust/README.md) |
 
 All four cover the same core API (KV, Watch, Cluster and Tables) and run the same conformance scenarios. Releases are
 described in [docs/releasing.md](docs/releasing.md).

@@ -11,7 +11,11 @@ vendored `protoc`, so no system `protoc` is needed and nothing generated is chec
 
 ## Install
 
-The crate is not on crates.io yet. Depend on the repository:
+```bash
+cargo add armadakv
+```
+
+The `main` branch is available as a git dependency:
 
 ```bash
 cargo add armadakv --git https://github.com/armadakv/client

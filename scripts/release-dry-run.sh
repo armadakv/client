@@ -23,7 +23,7 @@ echo "  version: ${VERSION}"
 echo "  pinned armada ref: ${ARMADA_REF}"
 echo "  sdk roots: go/, java/, python/, rust/"
 echo "  java: io.armadakv:armada-java-* ${VERSION#v} -> Maven Central (tag push only)"
-echo "  python: armadakv ${VERSION#v} (not published automatically)"
+echo "  python: armadakv ${VERSION#v} -> PyPI (tag push only)"
 echo "  rust: armadakv ${VERSION#v} -> crates.io (tag push only)"
 echo "  go tags:"
 while read -r dir _; do echo "    ${dir}/${VERSION}"; done < <("${ROOT_DIR}/scripts/go-modules.sh")
