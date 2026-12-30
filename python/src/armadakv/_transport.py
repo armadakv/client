@@ -37,7 +37,7 @@ DEFAULT_MAX_RECEIVE_MESSAGE_SIZE = -1
 RETIRED_GRACE = 5.0
 
 
-def _retired_error() -> grpc.aio.AioRpcError:
+def retired_error() -> grpc.aio.AioRpcError:
     return grpc.aio.AioRpcError(
         grpc.StatusCode.UNAVAILABLE,
         grpc.aio.Metadata(),
@@ -45,6 +45,12 @@ def _retired_error() -> grpc.aio.AioRpcError:
         details="endpoint was removed while the call was in flight",
         debug_error_string=None,
     )
+
+
+def _cancel_requests() -> int:
+    """How often the current task was asked to cancel (always 0 before Python 3.11)."""
+    task = asyncio.current_task()
+    return task.cancelling() if task is not None and hasattr(task, "cancelling") else 0
 
 
 def _jitter(seconds: float) -> float:
@@ -57,6 +63,8 @@ class _Conn:
     channel: grpc.aio.Channel
     secure: bool
     retired: bool = False
+    #: Set right before the channel of a retired connection is closed with calls still on it.
+    forced: bool = False
 
 
 class Transport:
@@ -162,8 +170,10 @@ class Transport:
         task.add_done_callback(self._closers.discard)
 
     async def _close_retired(self, conn: _Conn) -> None:
+        await asyncio.sleep(RETIRED_GRACE)
+        conn.forced = True
         with contextlib.suppress(Exception):
-            await conn.channel.close(RETIRED_GRACE)
+            await conn.channel.close(None)
         with contextlib.suppress(ValueError):
             self._retired.remove(conn)
 
@@ -173,11 +183,11 @@ class Transport:
 
     def cancelled_by_retirement(self, conn: _Conn) -> bool:
         """Whether a ``CancelledError`` from a call on ``conn`` comes from closing the channel
-        of a dropped endpoint, and not from the caller cancelling its task."""
-        if not conn.retired or self._closed:
-            return False
-        cancelling = getattr(asyncio.current_task(), "cancelling", None)
-        return cancelling is None or cancelling() == 0
+        of a dropped endpoint, and not from the caller cancelling its task.
+
+        The channel is only closed under calls once its grace period is over, which sets
+        ``conn.forced``; a cancellation before that is the caller's, on every Python version."""
+        return conn.forced and not self._closed and _cancel_requests() == 0
 
     def _connect(self, endpoint: str) -> _Conn:
         ep = translate_endpoint(endpoint)
@@ -281,7 +291,7 @@ class Transport:
             except asyncio.CancelledError as cancel:
                 if not self.cancelled_by_retirement(conn):
                     raise
-                err = _retired_error()
+                err = retired_error()
                 err.__cause__ = cancel
             except grpc.aio.AioRpcError as rpc_err:
                 err = rpc_err
@@ -327,6 +337,9 @@ class Transport:
 
     def spawn(self, coro: Any) -> asyncio.Task[Any]:
         """Run a background task owned by the transport; cancelled on close."""
+        if self._closed:
+            coro.close()
+            raise RuntimeError("armadakv: client is closed")
         task = asyncio.get_running_loop().create_task(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)

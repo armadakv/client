@@ -10,7 +10,7 @@ import grpc
 import grpc.aio
 
 from ._proto import armada_pb2_grpc
-from ._transport import Transport
+from ._transport import Transport, retired_error
 from .models import (
     DeleteResponse,
     GetResponse,
@@ -176,15 +176,21 @@ class KVMixin:
                     received = True
                     yield GetResponse._from_proto(resp)
                 return
-            except grpc.aio.AioRpcError as err:
-                # Only a stream that failed before delivering anything is safe to start again.
-                if received or err.code() != grpc.StatusCode.UNAVAILABLE:
+            except asyncio.CancelledError as cancel:
+                if not tr.cancelled_by_retirement(conn):
                     raise
-                delay = tr.retry_delay(retries)
-                if not tr.may_retry(retries, started, deadline, delay):
-                    raise
+                err = retired_error()
+                err.__cause__ = cancel
+            except grpc.aio.AioRpcError as rpc_err:
+                err = rpc_err
             finally:
                 call.cancel()
+            # Only a stream that failed before delivering anything is safe to start again.
+            if received or err.code() != grpc.StatusCode.UNAVAILABLE:
+                raise err
+            delay = tr.retry_delay(retries)
+            if not tr.may_retry(retries, started, deadline, delay):
+                raise err
             await asyncio.sleep(delay)
             retries += 1
 

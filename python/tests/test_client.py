@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import grpc
 import grpc.aio
@@ -21,7 +21,7 @@ from armadakv import (
     _transport,
     connect,
 )
-from armadakv._proto import armada_pb2
+from armadakv._proto import armada_pb2, mvcc_pb2
 
 StartServer = Callable[..., Awaitable[FakeServer]]
 MakeClient = Callable[..., Client]
@@ -329,3 +329,86 @@ async def test_calls_in_flight_on_a_dropped_endpoint_fail_as_unavailable(
     assert write_err.value.code() == grpc.StatusCode.UNAVAILABLE
     await asyncio.wait_for(read, 5)  # reads move on to the next endpoint
     assert healthy.kv.requests("Range")
+
+
+async def collect(
+    stream: AsyncIterator[armada_pb2.RangeResponse],
+) -> list[armada_pb2.RangeResponse]:
+    return [item async for item in stream]
+
+
+async def test_iterate_before_the_first_chunk_moves_on_when_its_endpoint_is_dropped(
+    start_server: StartServer, make_client: MakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_transport, "RETIRED_GRACE", 0.05)
+    hanging = await start_server(kv=FakeKV(Hang()))
+    chunk = armada_pb2.RangeResponse(kvs=[mvcc_pb2.KeyValue(key=b"k")])
+    healthy = await start_server(kv=FakeKV([chunk]))
+    client = make_client(hanging.url)
+
+    stream = asyncio.ensure_future(collect(client.iterate("t", "k")))
+    await wait_until(lambda: bool(hanging.kv.recorded))
+    client.set_endpoints(healthy.url)
+
+    got = await asyncio.wait_for(stream, 5)
+    assert [r.kvs[0].key for r in got] == [b"k"]
+
+
+async def test_iterate_after_the_first_chunk_fails_as_unavailable_when_its_endpoint_is_dropped(
+    start_server: StartServer, make_client: MakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_transport, "RETIRED_GRACE", 0.05)
+    chunk = armada_pb2.RangeResponse(kvs=[mvcc_pb2.KeyValue(key=b"k")])
+    hanging = await start_server(kv=FakeKV([chunk, Hang()]))
+    healthy = await start_server(kv=FakeKV([chunk]))
+    client = make_client(hanging.url)
+    seen: list[armadakv.GetResponse] = []
+
+    async def consume() -> None:
+        async for resp in client.iterate("t", "k"):
+            seen.append(resp)
+            client.set_endpoints(healthy.url)
+
+    with pytest.raises(grpc.aio.AioRpcError) as err:
+        await asyncio.wait_for(consume(), 5)
+
+    assert err.value.code() == grpc.StatusCode.UNAVAILABLE
+    assert len(seen) == 1
+    assert not healthy.kv.recorded
+
+
+@pytest.mark.parametrize("python_310", [False, True])
+async def test_cancelling_a_call_on_a_dropped_endpoint_before_its_grace_is_over_cancels(
+    start_server: StartServer,
+    make_client: MakeClient,
+    monkeypatch: pytest.MonkeyPatch,
+    python_310: bool,
+) -> None:
+    if python_310:  # Task.cancelling() does not exist before Python 3.11
+        monkeypatch.setattr(_transport, "_cancel_requests", lambda: 0)
+    hanging = await start_server(kv=FakeKV(Hang()))
+    healthy = await start_server(kv=FakeKV(armada_pb2.RangeResponse()))
+    client = make_client(hanging.url)
+
+    read = asyncio.ensure_future(client.get("t", "k"))
+    await wait_until(lambda: bool(hanging.kv.recorded))
+    client.set_endpoints(healthy.url)
+    read.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(read, 5)
+    assert not healthy.kv.recorded
+
+
+async def test_closed_client_cannot_be_started(start_server: StartServer) -> None:
+    server = await start_server()
+    client = Client(server.url, auto_sync_interval=60)
+    await client.close()
+
+    with pytest.raises(RuntimeError, match="closed"):
+        await client.start()
+    with pytest.raises(RuntimeError, match="closed"):
+        async with client:
+            pytest.fail("entering the context should fail")
+
+    assert not client._transport._background

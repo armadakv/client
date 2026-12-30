@@ -255,3 +255,30 @@ async def test_a_stream_lost_before_the_last_fragment_replays_the_whole_revision
 
     assert [e.kv.key for e in delivered.events] == [b"a", b"b"]
     assert [r.start_revision for r in server.watch.requests] == [5, 5]
+
+
+@pytest.mark.parametrize("python_310", [False, True])
+async def test_cancelling_a_watch_on_a_dropped_endpoint_before_its_grace_is_over_cancels(
+    start_server: StartServer,
+    make_client: MakeClient,
+    monkeypatch: pytest.MonkeyPatch,
+    python_310: bool,
+) -> None:
+    if python_310:  # Task.cancelling() does not exist before Python 3.11
+        monkeypatch.setattr(_transport, "_cancel_requests", lambda: 0)
+    first, second = await start_server(), await start_server()
+    client = make_client(first.url)
+
+    async def consume() -> None:
+        async with contextlib.aclosing(client.watch("t", "k")) as responses:
+            async for _ in responses:
+                pass
+
+    task = asyncio.ensure_future(consume())
+    await asyncio.wait_for(_until(lambda: bool(first.watch.requests)), 10)
+    client.set_endpoints(second.url)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert not second.watch.requests

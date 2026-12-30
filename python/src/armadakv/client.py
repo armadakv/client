@@ -115,7 +115,13 @@ class Client(KVMixin, WatchMixin, ClusterMixin, TablesMixin):
 
     async def start(self, *, initial_connection_timeout: float | None = None) -> Client:
         """Start the background work (auto sync) and, with ``initial_connection_timeout``, wait
-        for a connection. Called by ``async with`` and :func:`connect`; idempotent."""
+        for a connection. Called by ``async with`` and :func:`connect`; idempotent.
+
+        Raises:
+            RuntimeError: the client is closed.
+        """
+        if self._transport.closed:
+            raise RuntimeError("armadakv: client is closed")
         if not self._started:
             self._started = True
             if self._auto_sync_interval > 0:

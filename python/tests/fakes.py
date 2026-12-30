@@ -91,9 +91,13 @@ class FakeKV(_Scripted, armada_pb2_grpc.KVServicer):
         item = self.next()
         if isinstance(item, Fail):
             await context.abort(item.code, item.message)
+        if isinstance(item, Hang):
+            await asyncio.get_running_loop().create_future()
         for chunk in item or []:
             if isinstance(chunk, Fail):
                 await context.abort(chunk.code, chunk.message)
+            if isinstance(chunk, Hang):
+                await asyncio.get_running_loop().create_future()
             yield chunk
 
 
