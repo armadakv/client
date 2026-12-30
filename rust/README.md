@@ -216,7 +216,7 @@ ARMADA_BLACKBOX=1 make check-rust
 
 ### Publishing
 
-`build.rs` reads the contract from `rust/proto/` when that directory exists and from `../api/proto` otherwise, and
-`Cargo.toml` includes `proto/**` in the package. In the repository only `../api/proto` exists, which a published crate
-cannot reference. Before `cargo publish`, the release step has to copy the synced `api/proto/*.proto` files into
-`rust/proto/` (not checked in) and run `cargo publish --allow-dirty`. This is not wired up yet.
+`build.rs` reads the contract from `rust/proto/` when that directory exists and from `../api/proto` otherwise. A
+published crate cannot reach files outside `rust/`, so the `rust` job of `release.yml` copies `api/proto/*.proto`
+into `rust/proto/` and the repository `LICENSE` into `rust/` (neither is checked in), then runs
+`cargo publish --allow-dirty` with a crates.io trusted-publishing token. See [docs/releasing.md](../docs/releasing.md).

@@ -85,3 +85,36 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+
+  rust:
+    name: Publish Rust to crates.io
+    if: github.event_name == 'push'
+    needs: dry-run
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # crates.io trusted publishing
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      # A published crate cannot reach ../api/proto or the repository LICENSE; build.rs prefers rust/proto.
+      - name: Copy the protocol contract and license into the crate
+        run: |
+          mkdir -p rust/proto
+          cp api/proto/*.proto rust/proto/
+          cp LICENSE rust/LICENSE
+      - name: Test
+        working-directory: rust
+        run: cargo test
+      - name: Authenticate to crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish
+        working-directory: rust
+        # The copied files are not committed.
+        run: cargo publish --allow-dirty
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -9,9 +9,9 @@ repository = "https://github.com/armadakv/client"
 readme = "README.md"
 keywords = ["armada", "key-value", "grpc", "client"]
 categories = ["database", "api-bindings"]
-# The protobuf contract lives in ../api/proto of the monorepo. `build.rs` reads it from there, or from a
-# `proto/` directory inside the crate when one exists, which is how a published crate carries it (see README).
-include = ["src/**", "build.rs", "proto/**", "README.md", "Cargo.toml"]
+# The protobuf contract lives in ../api/proto. `build.rs` reads it from there, or from a `proto/` directory inside the
+# crate when one exists; the release job copies the contract and the repository LICENSE in before publishing.
+include = ["src/**", "build.rs", "proto/**", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
 async-stream = "0.3.6"
