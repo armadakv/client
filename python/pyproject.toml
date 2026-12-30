@@ -4,11 +4,26 @@ build-backend = "hatchling.build"
 
 [project]
 name = "armadakv"
+# Tracks the repo-wide version (see java/gradle.properties); -SNAPSHOT is spelled .dev0 here.
 version = "0.4.0.dev0"
 description = "Asyncio Python client for the Armada key-value store"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
+keywords = ["armada", "armadakv", "key-value", "grpc", "asyncio"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+# The generated stubs in armadakv/_proto require a runtime at least as new as the generator
+# pinned in scripts/generate-python-proto.sh.
 dependencies = [
     "grpcio>=1.71.0",
     "protobuf>=5.29.0",
@@ -16,10 +31,13 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/armadakv/client"
+Source = "https://github.com/armadakv/client/tree/main/python"
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "cryptography>=42",
     "ruff>=0.6",
     "mypy>=1.11",
     "grpc-stubs>=1.53",
@@ -30,7 +48,10 @@ dev = [
 packages = ["src/armadakv"]
 
 [tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.ruff]
 line-length = 100
@@ -38,7 +59,11 @@ target-version = "py310"
 extend-exclude = ["src/armadakv/_proto"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixture tables read better on long lines; the tests may block on tiny file operations.
+"tests/*" = ["E501", "ASYNC240"]
 
 [tool.mypy]
 python_version = "3.10"
